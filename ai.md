@@ -520,7 +520,7 @@ flowchart LR
 
 **In short:** an agent is an LLM running in a loop with tools. Claude, Gemini, and ChatGPT all follow this same basic design. The code around the model that runs the loop, the tools, and the permissions is called the **harness**.
 
-**Jump to:** [Single call, workflow, or agent?](#single-call-workflow-or-agent) · [A worked example: what the messages actually look like](#a-worked-example-what-the-messages-actually-look-like) · [Prompt and context engineering](#prompt-and-context-engineering) · [Components](#components) · [The loop in practice: reason, act, observe](#the-loop-in-practice-reason-act-observe) · [Tools versus skills: where each one lives](#tools-versus-skills-where-each-one-lives) · [MCP (Model Context Protocol)](#mcp-model-context-protocol) · [Retrieval (RAG)](#retrieval-rag) · [Evals and observability](#evals-and-observability) · [Guardrails and permissions](#guardrails-and-permissions) · [Common building patterns](#common-building-patterns) · [Context management: what happens when the window fills up](#context-management-what-happens-when-the-window-fills-up)
+**Jump to:** [Single call, workflow, or agent?](#single-call-workflow-or-agent) · [A worked example: what the messages actually look like](#a-worked-example-what-the-messages-actually-look-like) · [Prompt and context engineering](#prompt-and-context-engineering) · [Components](#components) · [The loop in practice: reason, act, observe](#the-loop-in-practice-reason-act-observe) · [Tools versus skills: where each one lives](#tools-versus-skills-where-each-one-lives) · [Building a tool: a worked example](#building-a-tool-a-worked-example) · [Building a skill: a worked example](#building-a-skill-a-worked-example) · [MCP (Model Context Protocol)](#mcp-model-context-protocol) · [Choosing: tool, skill, MCP server, or instructions?](#choosing-tool-skill-mcp-server-or-instructions) · [Retrieval (RAG)](#retrieval-rag) · [Evals and observability](#evals-and-observability) · [Guardrails and permissions](#guardrails-and-permissions) · [Common building patterns](#common-building-patterns) · [Context management: what happens when the window fills up](#context-management-what-happens-when-the-window-fills-up)
 
 ```mermaid
 flowchart LR
@@ -607,7 +607,7 @@ sequenceDiagram
 
 1. **Model**: a pretrained, fine-tuned LLM that does the reasoning.
 2. **System prompt**: hidden instructions setting role, rules, tone, and available tools.
-3. **Tools**: functions the model can request (web search, code interpreter, file read/write, API calls). The model never runs them itself. It outputs a structured request, and the harness runs the tool and returns the result. See "Tools versus skills" below.
+3. **Tools**: functions the model can request (web search, code interpreter, file read/write, API calls). The model never runs them itself. It outputs a structured request, and the harness runs the tool and returns the result. See "Tools versus skills" and "Building a tool" below.
 4. **The loop**: the harness sends context to the model. The model returns either a tool call or a final answer. If it is a tool call, the harness runs it, appends the result to the context, and calls the model again.
 5. **Context management**: the context window is limited, so the harness decides what stays in it (see the subsection below). Long-term memory is stored outside the model and re-injected when relevant (see section 5).
 6. **Retrieval (RAG)**: finds relevant documents by meaning and places them in the prompt (see "Retrieval" below).
@@ -654,7 +654,7 @@ flowchart TB
 
 #### Skills: mostly instructions
 
-*This describes Claude's skill format; other products package the idea differently.*
+*This describes Claude's skill format; other products package the idea differently, though the `SKILL.md` format is also published as an open specification (agentskills.io) that other tools have adopted.*
 - A skill is a folder, usually with a `SKILL.md` explaining how to do a kind of task well (steps, conventions, pitfalls), and optionally scripts, templates, or reference files.
 - Loaded on demand: at the start only the name and one-line description are in context. When a task matches, the agent loads the full `SKILL.md` using a normal tool (such as reading a file). Scripts, if any, are run through a tool such as a shell.
 - A skill has no power by itself. Anything it does goes through tools.
@@ -676,6 +676,189 @@ flowchart TB
 | Weights | Model | N/A (includes learned tool-use behavior) |
 
 - None of these change the model's weights. Everything flows through one mechanism: text goes into the context window, and the output is either an answer or a request the harness acts on.
+- The next two subsections show how to build a tool and a skill step by step. The MCP subsection after them covers tools packaged as servers that any agent can plug in.
+
+### Building a tool: a worked example
+
+The weather example above used a made-up tool. Here is one built from start to finish: a tool that lets a customer-support agent look up an order. It takes four steps: write the definition, write the code, wire both into the loop, then test.
+
+#### Step 1: Write the definition (text the model reads)
+
+```json
+{
+  "name": "get_order_status",
+  "description": "Look up the current status of a customer order by its order ID (format ORD-12345). Returns the status, carrier, and expected delivery date. Use this when the customer asks where their order is. Does not change the order.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "description": "The order ID, for example ORD-12345"
+      }
+    },
+    "required": ["order_id"]
+  }
+}
+```
+
+- **`name`**: what the model writes when it wants the tool.
+- **`description`**: the part that matters most. It says what the tool does, when to use it, what it returns, and what it does not do.
+- **`input_schema`**: a **JSON Schema** (a standard way to describe the shape of JSON data) listing the arguments, their types, and which are required.
+- This is Anthropic's field naming. Other providers use slightly different names (for example `parameters` instead of `input_schema`), but every provider asks for the same three parts: name, description, schema.
+
+#### Step 2: Write the implementation (ordinary code)
+
+```python
+import json
+
+# Stand-in for a real database or API call.
+ORDERS = {"ORD-12345": {"status": "shipped", "carrier": "UPS", "eta": "2026-12-18"}}
+
+def get_order_status(order_id: str) -> str:
+    order = ORDERS.get(order_id)
+    if order is None:
+        # Errors are returned as readable text so the model can recover.
+        return f"Error: no order found with ID {order_id}. Ask the customer to check the ID."
+    return json.dumps(order)
+```
+
+The function takes plain arguments and returns text. The model never sees this code, only what it returns.
+
+#### Step 3: Wire it into the loop
+
+```python
+import anthropic
+
+client = anthropic.Anthropic()                       # reads ANTHROPIC_API_KEY from the environment
+TOOLS = [get_order_status_definition]                # the dictionary from step 1
+IMPLEMENTATIONS = {"get_order_status": get_order_status}
+
+messages = [{"role": "user", "content": "Where is order ORD-12345?"}]
+
+while True:                                          # real code also adds a step limit
+    response = client.messages.create(
+        model="MODEL_NAME",                          # use a current model ID from the provider's docs
+        max_tokens=1024,
+        tools=TOOLS,
+        messages=messages,
+    )
+    messages.append({"role": "assistant", "content": response.content})
+
+    if response.stop_reason != "tool_use":           # no tool requested: this is the final answer
+        break
+
+    results = []
+    for block in response.content:
+        if block.type == "tool_use":                 # the model's request: block.name, block.input
+            output = IMPLEMENTATIONS[block.name](**block.input)
+            results.append({
+                "type": "tool_result",
+                "tool_use_id": block.id,             # must match the request it answers
+                "content": output,
+            })
+    messages.append({"role": "user", "content": results})
+
+print(response.content[0].text)
+```
+
+This is the agent loop from earlier in this section, in about 25 lines. The model's request arrives as a `tool_use` block, and your code answers with a `tool_result` block that carries the same id. Everything else (adding more tools, a framework, a step limit) is built on this shape.
+
+#### Step 4: Test and improve
+- Try prompts that should use the tool ("Where is ORD-12345?"), prompts that should not ("What is your return policy?"), and prompts with bad input (an order ID that does not exist, or no ID at all).
+- Log every tool request, so you can see exactly what the model sent.
+- If the model picks the wrong tool or wrong arguments, fix the **description** first, not the code. The description is what it reads.
+
+#### Habits of well-designed tools
+- **One clear job per tool**, named like an action: `get_order_status`, not `orders`.
+- **Say what it does not do** in the description (here: "does not change the order"). Separate tools that only read from tools that change things.
+- **Describe each parameter** with an example value, and use a fixed list of choices (an **enum**) where the options are limited.
+- **Return only what the model needs.** A huge result costs context tokens and buries the useful part.
+- **Return errors as helpful text** with a next step, instead of crashing the loop.
+- **Never trust the arguments blindly.** Validate them in code, because the model's output can be wrong or influenced by an attacker (section 9).
+- **Guard tools that change things** (refunds, emails, deletions): require human approval, and make them safe to repeat (**idempotent**). See "Guardrails and permissions" below.
+- **Fewer tools beat many.** Every definition costs tokens, and a long menu makes the model choose worse.
+- You do not have to build every tool. Providers offer ready-made ones (web search, code execution), and MCP servers (next) supply tools someone else has already written.
+
+### Building a skill: a worked example
+
+A skill needs no code to start with, only a folder and a text file. The example: a team wants every weekly status report written the same way.
+
+#### Step 1: Make the folder
+
+```
+weekly-status-report/
+├── SKILL.md                  required: settings plus instructions
+├── references/
+│   └── style-guide.md        optional: read only when needed
+├── assets/
+│   └── report-template.md    optional: a template to fill in
+└── scripts/
+    └── count_tickets.py      optional: code the agent can run
+```
+
+The folder name should match the skill's `name`. Only `SKILL.md` is required.
+
+#### Step 2: Write SKILL.md
+
+```markdown
+---
+name: weekly-status-report
+description: Writes the weekly team status report from a list of completed tickets and notes. Use when the user asks for a weekly update, status report, or sprint summary.
+---
+
+# Weekly status report
+
+## Steps
+1. If the ticket list or notes were not provided, ask for them.
+2. Group the items under: Done, In progress, Blocked, Next week.
+3. Run `python scripts/count_tickets.py <file>` for the counts. Do not count by hand.
+4. Fill in `assets/report-template.md`.
+5. Keep the report under one page and lead with the single most important item.
+
+## Rules
+- Use plain language. A manager with no ticket-system knowledge should follow it.
+- Every blocked item names an owner and what would unblock it.
+- For tone and examples, read `references/style-guide.md`.
+```
+
+- The block between the `---` lines is **frontmatter**: settings at the top of a file, written in a simple format called YAML. A skill needs two: `name` (lowercase letters, digits, and hyphens, up to 64 characters) and `description` (up to 1,024 characters).
+- Below it is ordinary Markdown: the steps and rules you would give a new colleague.
+
+#### Step 3: Write the description carefully
+
+The description is the only part of the skill the agent sees up front, so it decides whether the skill is ever used. It should say **what the skill does** and **when to use it**, using the words a user would actually say.
+
+| | Example | Problem or strength |
+|---|---|---|
+| Weak | "Helps with reports." | Too vague: it matches everything or nothing. |
+| Good | "Writes the weekly team status report from a list of completed tickets and notes. Use when the user asks for a weekly update, status report, or sprint summary." | States the job, the input, and the trigger phrases. |
+
+#### Step 4: See how it loads
+
+A skill is loaded in three levels, so a large skill costs almost nothing until it is needed:
+
+| Level | What is loaded | When | Rough cost |
+|---|---|---|---|
+| 1. Metadata | `name` and `description` | At the start of every session | About 100 tokens per skill |
+| 2. Instructions | The body of `SKILL.md` | When a task matches the description | Kept short, ideally a few thousand tokens at most |
+| 3. Resources | Files in `references/` and `assets/`, and script output | Only when the instructions point to them | Nothing until read |
+
+1. A user asks: "Can you write our weekly update from these tickets?"
+2. The model sees that the description matches, and reads `SKILL.md` using its normal file-reading tool.
+3. It follows the steps. It reads the style guide only if it needs it, and runs the script through its shell tool.
+4. The script runs as real code, and only its output comes back into the context. The script's source never enters the context.
+
+#### Step 5: Test and improve
+- **Test triggering:** phrase the request several ways ("sprint summary", "what did we ship this week"), and also try requests that should not trigger it.
+- **Watch the steps:** if the agent skips or reorders a step, make that step more explicit.
+- **Put exact, repeatable work in scripts** (counting, formatting, validating) and judgment in instructions.
+- **Keep `SKILL.md` short.** Move long reference material into `references/` and say in `SKILL.md` when to read it.
+- **Keep the skill in version control** (git) so it can be reviewed, shared, and improved like code.
+
+#### Where to put it
+- In Claude Code, a project skill lives at `.claude/skills/<name>/SKILL.md` (shared with the team through git), and a personal one at `~/.claude/skills/<name>/SKILL.md`.
+- In the Claude app, skills are uploaded as a zip of the folder through the settings, if the plan and organization allow it.
+- Locations and upload steps differ between products and change over time, so check the product's current documentation.
 
 ### MCP (Model Context Protocol)
 - **The problem:** without a standard, every agent product needs custom code for every app it wants to connect to (calendar, files, database).
@@ -691,7 +874,177 @@ flowchart LR
 ```
 
 Without a standard, N agent products x M apps means N x M custom integrations. With MCP each side implements the protocol once: N + M.
-- **Caution:** servers run code and can see data. Connect only ones you trust, and treat what they return as untrusted input (section 9).
+
+#### The three roles
+- **Host**: the application the person uses, which owns the model and the conversation. Examples: Claude Desktop, a code editor with an AI assistant, or an agent you wrote.
+- **MCP client**: a connector that lives inside the host. The host creates one client for each server, and each client talks to exactly one server. (This is not "the user", which trips up many newcomers.)
+- **MCP server**: a program that exposes capabilities, such as "search my files" or "create a ticket". It can run on your own computer or on the internet.
+- The host keeps the full conversation. A server only receives the requests made to it, so it cannot read the whole chat or see into other servers.
+
+#### What a server can offer
+A server can offer three kinds of things. They differ in who decides to use them:
+
+| Kind | What it is | Who decides to use it | Example |
+|---|---|---|---|
+| **Tools** | Actions or lookups the model can request | The model (the host usually asks the user to approve risky ones) | `create_issue`, `run_sql_query` |
+| **Resources** | Read-only data, each named by a URI (an address such as `orders://ORD-12345`) | The application or the user, who attach it to the context | A file, a database row, a documentation page |
+| **Prompts** | Reusable prompt templates | The user, who picks one, often like a slash command | "Review this pull request" |
+
+- Most servers offer only tools, so start there.
+- Servers can also make requests back to the host: **sampling** (borrow the host's model for a completion), **elicitation** (ask the user a question), and **roots** (learn which folders the server may touch). Most beginners never need these.
+
+#### Local and remote servers (transports)
+A **transport** is the channel the messages travel over. There are two main ones:
+
+| Transport | How it works | Typical use |
+|---|---|---|
+| **stdio** (standard input/output) | The host starts the server as a **subprocess** (a program launched and controlled by another program) on the same computer and exchanges messages through its standard input and output. No network is involved. | Local files, developer tools, personal use |
+| **Streamable HTTP** | The server runs at a web address and the client sends it HTTP requests. Remote servers are normally protected with a sign-in step (**OAuth**, the standard "log in and approve access" flow). | Hosted services shared by many users |
+
+- An older remote transport called HTTP+SSE was replaced by Streamable HTTP, so you may still see "SSE" in older guides.
+- Whatever the transport, the messages are **JSON-RPC 2.0**: a small standard for sending "call this method with these arguments" as JSON and getting a result back.
+- The same server code can usually run over either transport, so you can develop locally over stdio and host it later.
+
+#### What actually travels between client and server
+Simplified; the protocol adds a few extra fields. Before these messages, the client and server agree on a protocol version and on which features each supports. Earlier versions of the protocol do this with an `initialize` step, and newer revisions attach it to each request and add a discovery call. The SDKs handle it for you.
+
+1. The client asks which tools exist (`tools/list`). The server answers with definitions, using the same three parts you wrote by hand earlier (MCP spells the schema `inputSchema`):
+
+```json
+{"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+  {"name": "get_order_status",
+   "description": "Look up the current status of a customer order by its ID...",
+   "inputSchema": {"type": "object",
+                   "properties": {"order_id": {"type": "string"}},
+                   "required": ["order_id"]}}
+]}}
+```
+
+2. The harness hands those definitions to the model like any other tool. When the model requests one, the client sends a call (`tools/call`):
+
+```json
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+ "params": {"name": "get_order_status", "arguments": {"order_id": "ORD-12345"}}}
+```
+
+3. The server runs its code and replies. The harness puts the text back into the conversation:
+
+```json
+{"jsonrpc": "2.0", "id": 2, "result": {
+  "content": [{"type": "text", "text": "{\"status\": \"shipped\", \"carrier\": \"UPS\"}"}],
+  "isError": false}}
+```
+
+```mermaid
+sequenceDiagram
+  participant M as Model
+  participant H as Host and MCP client
+  participant S as MCP server
+  H->>S: list the tools
+  S-->>H: tool definitions
+  H->>M: user message plus tool definitions
+  M-->>H: request get_order_status(ORD-12345)
+  H->>S: call the tool
+  S-->>H: result text
+  H->>M: conversation plus tool result
+  M-->>H: final answer
+```
+
+To the model, an MCP tool looks exactly like a tool you wrote yourself. All the difference is on the harness side.
+
+#### Building a small MCP server
+The same order lookup, as a server, using the official Python SDK (install it with `pip install "mcp[cli]"`):
+
+```python
+# order_server.py
+import json
+from mcp.server.mcpserver import MCPServer
+
+mcp = MCPServer("orders")
+
+ORDERS = {"ORD-12345": {"status": "shipped", "carrier": "UPS", "eta": "2026-12-18"}}
+
+@mcp.tool()
+def get_order_status(order_id: str) -> str:
+    """Look up the current status of a customer order by its ID (format ORD-12345).
+    Returns the status, carrier, and expected delivery date. Does not change the order."""
+    order = ORDERS.get(order_id)
+    if order is None:
+        return f"Error: no order found with ID {order_id}."
+    return json.dumps(order)
+
+if __name__ == "__main__":
+    mcp.run()        # speaks MCP over stdio by default
+```
+
+- The line starting with `@` is a **decorator**: it registers the function below it. The SDK turns the type hints into the input schema and the docstring (the text in triple quotes) into the description, so you do not write the JSON by hand.
+- It is the same function as in "Building a tool", with a few lines of wrapping. That is the point of MCP: write the capability once, and any MCP-compatible agent can use it.
+- Resources and prompts follow the same pattern:
+
+```python
+@mcp.resource("orders://{order_id}")
+def order_record(order_id: str) -> str:
+    """The raw record for one order."""
+    return json.dumps(ORDERS.get(order_id, {}))
+
+@mcp.prompt()
+def investigate_late_order(order_id: str) -> str:
+    return f"Order {order_id} is late. Look up its status and draft an apology with a new delivery estimate."
+```
+
+- To test a server by hand, use the **MCP Inspector**, a browser tool that lists a server's tools and lets you call them. The SDK documentation shows how to start it for your version (for example `mcp dev order_server.py` with the command-line extra installed).
+- **Version note:** this is the current form of the official SDK (version 2). In the 1.x versions, the same class is called `FastMCP` and is imported with `from mcp.server.fastmcp import FastMCP`. The decorators are the same, so an older guide's code usually needs only that one line changed. Match the import to the version you have installed.
+- A separate, popular package called `fastmcp` offers a more feature-rich framework in the same style (`from fastmcp import FastMCP`). The official SDK is enough to start.
+
+#### Connecting a server to an agent
+A host is told about servers in a configuration. For a local stdio server, a typical entry (the exact file and format depend on the host) looks like this:
+
+```json
+{
+  "mcpServers": {
+    "orders": {
+      "command": "python",
+      "args": ["C:/path/to/order_server.py"]
+    }
+  }
+}
+```
+
+- The host starts that command as a subprocess, asks it for its tools, and offers them to the model.
+- In Claude Code you can add a server from the command line instead, for example `claude mcp add orders -- python /path/to/order_server.py`. Remote servers are added with their URL. Options change between versions, so check the product's documentation.
+- In an agent you write yourself, use the SDK's client classes: start or connect to the server, call `list_tools`, pass the result to the model as tool definitions, and forward each request the model makes with `call_tool`.
+
+#### Using MCP wisely
+- **Trust is the main risk.** A server runs code, may hold your credentials, and can see whatever it is sent. Install servers only from sources you trust, give each the least access it needs (a read-only token where possible), and keep approvals on for actions that change things.
+- **Treat everything a server returns as untrusted input.** Tool descriptions and results are text the model reads, so a malicious or compromised server can hide instructions in them. This is a form of prompt injection (section 9).
+- **Connect only what the task needs.** Every connected server adds its tool definitions to the context. Dozens of servers use up tokens and make the model choose worse, so some products load tool definitions only on demand.
+- **Do not reach for MCP by default.** If a tool is used by one agent that you control, a plain function (as in "Building a tool") is simpler. MCP pays off when the same capability is shared between agents or apps, when a third party maintains it, or when you want users to plug in their own tools.
+- **Finding servers:** directories such as the official MCP Registry list many. Treat a listing as a starting point, not as a recommendation to trust.
+
+### Choosing: tool, skill, MCP server, or instructions?
+
+The four are easy to mix up because all of them end up as text the model reads. What differs is what you want to add.
+
+| You want to... | Use | Example |
+|---|---|---|
+| Let the agent do something or fetch live data | A **tool** | Look up an order, run a query |
+| Share a capability between several agents or apps, or use one someone else maintains | An **MCP server** | A company ticketing system, a calendar, a database |
+| Teach the agent your team's way of doing a task | A **skill** | The weekly report procedure, a code review checklist |
+| Give a short rule that applies to every task | The **system prompt** or an instruction file | "Always answer in English. Never promise refunds." |
+| Run steps that are the same every time | A **workflow in code** | Extract, classify, then save |
+
+```mermaid
+flowchart TD
+  Q1{"Does the agent need a new<br/>ability or live data?"}
+  Q1 -- yes --> Q2{"Shared across agents or apps,<br/>or maintained by someone else?"}
+  Q2 -- yes --> MC["MCP server"]
+  Q2 -- no --> TL["Tool"]
+  Q1 -- no --> Q3{"Is it a procedure for a<br/>specific kind of task?"}
+  Q3 -- yes --> SK["Skill"]
+  Q3 -- no --> SP["System prompt or<br/>instruction file"]
+```
+
+A support agent shows how they combine. The system prompt sets its role and tone. A `get_order_status` tool looks up orders. An MCP server connects it to the company's ticketing system. A refund-policy skill holds the procedure for deciding when a refund is allowed, and tells the agent which tools to use for each step.
 
 ### Retrieval (RAG)
 
@@ -1099,9 +1452,16 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Agent loop**: the repeating cycle of calling the model, running the tool it requests, and appending the result.
 - **Computer use**: an agent operating a screen (screenshots, clicks, typing) instead of calling APIs.
 - **Durable execution**: saving an agent's progress so it can resume after a crash instead of restarting.
+- **Frontmatter**: the block of settings at the top of a file, between two `---` lines, written in a simple format called YAML. In a skill it holds the `name` and `description`.
 - **Harness / scaffold**: the code around the model that runs the loop, tools, and permissions.
 - **Idempotent**: safe to repeat; doing it twice has the same effect as once.
+- **Input schema**: the description (in JSON Schema) of the arguments a tool accepts: names, types, and which are required. Part of the tool definition.
+- **JSON-RPC**: a small standard for sending "call this method with these arguments" as JSON and getting a result back. The message format MCP uses.
 - **MCP (Model Context Protocol)**: an open standard for connecting models to tools and data sources through servers.
+- **MCP host, client, and server**: the host is the application that owns the model and conversation; a client is a connector inside the host that talks to exactly one server; a server is a program that exposes tools, resources, and prompts.
+- **MCP prompt**: a reusable prompt template that an MCP server offers for the user to pick.
+- **MCP resource**: read-only data (a file, a record, a page) that an MCP server exposes under a URI, for the application or user to attach to the context.
+- **MCP transport**: the channel MCP messages travel over: stdio for a local subprocess, or Streamable HTTP for a server at a web address.
 - **Multi-agent / subagent**: several agents, or helper agents, each handling part of a task.
 - **Observability**: being able to see what the system did, through logs and traces of every model call and tool call.
 - **Orchestrator-workers**: a lead agent splits a task at run time and hands parts to worker agents.
@@ -1109,8 +1469,11 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **ReAct**: a pattern where the model reasons, acts (calls a tool), observes the result, and repeats.
 - **Sandbox**: an isolated environment where an agent's actions cannot affect anything outside it.
 - **Skill**: a folder of instructions (usually a `SKILL.md`), optionally with scripts and files, that the agent loads when a task needs it. Gives know-how, not new abilities.
+- **stdio**: standard input and output, the basic text channel every program has. MCP uses it to talk to a local server that the host starts as a subprocess.
+- **Streamable HTTP**: the MCP transport for remote servers, using ordinary web requests. It replaced the older HTTP+SSE transport.
 - **Tool definition**: the text description of a tool (name, description, input schema) placed in the model's context. The only part of a tool the model sees.
 - **Tool implementation**: the real code in the harness that performs a tool's action.
+- **Tool result**: the output the harness sends back to the model after running a tool, labeled with the id of the request it answers.
 - **Tool use / function calling**: the model emits a structured request for your code to execute.
 - **Workflow**: a fixed sequence of steps you design, with LLM calls inside. Contrast with an agent, where the model chooses the steps.
 
@@ -1205,6 +1568,8 @@ A week-by-week 3-month plan for the agents track (about 1 hour a day), with a pr
 
 - [ ] Call a model through an API; play with the system prompt and temperature.
 - [ ] Add one tool (for example a calculator) and watch the call-and-result cycle.
+- [ ] Write one skill (a `SKILL.md`) for a task you repeat, and check that it loads when it should and not otherwise.
+- [ ] Wrap a tool as a small MCP server and connect it to an agent.
 - [ ] Build a small RAG app over your own documents.
 - [ ] Write a simple agent loop by hand (about 50 lines) before using a framework.
 - [ ] Add evals so you can tell whether a change actually helped.
