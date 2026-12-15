@@ -2,7 +2,7 @@
 
 A single running file for learning how AI (LLMs and agents) works. It is written to be read top to bottom: each section builds on the ones before it.
 
-Last updated: 2026-12-15 (rev 10)
+Last updated: 2026-12-15 (rev 11)
 
 ---
 
@@ -21,10 +21,12 @@ Last updated: 2026-12-15 (rev 10)
 | Tokens, embeddings, weights, attention, context window | 3. Anatomy of an LLM |
 | Pretraining, fine-tuning, RLHF | 4. How a model is trained |
 | What the model does or does not remember | 5. Memory |
-| Tools, loops, harnesses, MCP, RAG | 6. Agents |
-| Failure modes, attacks, safeguards | 7. Safety and risks |
-| A new term | 8. Glossary (right category, alphabetical) |
-| Skills needed, career paths, study order, practice projects | 9. Skills and learning path |
+| Tools, loops, harnesses, MCP, RAG, agent patterns | 6. Agents |
+| Serving, latency, cost, gateways, LLMOps | 7. Running models in production |
+| Coding agents, spec-driven development, Spec Kit | 8. Agentic software development |
+| Failure modes, attacks, safeguards | 9. Safety and risks |
+| A new term | 10. Glossary (right category, alphabetical) |
+| Skills needed, career paths, study order, practice projects | 11. Skills and learning path |
 
 **Update rules:** keep each topic in one place and link to it from elsewhere instead of repeating it. Start each section with an "In short" line. Add a one-line changelog entry at the bottom for every change.
 
@@ -43,14 +45,16 @@ Last updated: 2026-12-15 (rev 10)
 **Part B: Using models**
 5. [Memory](#5-memory)
 6. [Agents](#6-agents)
+7. [Running models in production](#7-running-models-in-production)
+8. [Agentic software development](#8-agentic-software-development)
 
 **Part C: Reference**
-7. [Safety and risks](#7-safety-and-risks)
-8. [Glossary](#8-glossary)
-9. [Skills and learning path](#9-skills-and-learning-path)
-10. [Open questions and planned topics](#10-open-questions-and-planned-topics)
-11. [Resources](#11-resources)
-12. [Changelog](#12-changelog)
+9. [Safety and risks](#9-safety-and-risks)
+10. [Glossary](#10-glossary)
+11. [Skills and learning path](#11-skills-and-learning-path)
+12. [Open questions and planned topics](#12-open-questions-and-planned-topics)
+13. [Resources](#13-resources)
+14. [Changelog](#14-changelog)
 
 ---
 
@@ -80,6 +84,20 @@ flowchart TB
 - Other kinds of models exist: image generators, speech models, and **embedding models** (which turn text into numbers for searching by meaning).
 - Many modern LLMs are also **multimodal**: they accept images or audio as well as text.
 
+**Ways a model can learn**
+
+| Kind | What the data looks like | Everyday example |
+|---|---|---|
+| Supervised | Examples with the right answer attached (labels) | Spam or not spam (**classification**); predicting a house price (**regression**) |
+| Unsupervised | No labels; find structure | Grouping customers into similar segments (**clustering**) |
+| Self-supervised | The labels come from the data itself | Hide the next word and predict it: this is how LLMs pretrain |
+| Reinforcement learning | Actions get rewards or penalties | Game-playing agents; RLHF (section 4) |
+
+**Classical ML versus deep learning**
+- **Classical ML** (linear and logistic regression, decision trees, random forests, gradient boosting such as XGBoost, k-means clustering) works on hand-picked **features**, the input columns you choose. It is small, fast, explainable, and is still often the best choice for tabular business data (fraud scores, churn, demand forecasts).
+- **Deep learning** learns its own features from raw data, so it wins on text, images, audio, and code, at the price of much more data and compute.
+- An LLM is not the right tool for everything: a predictable number-in, number-out problem is usually better served by a small classical model.
+
 **What "predict the next piece of text" means**
 - Text is split into small pieces called **tokens** (roughly word fragments; see section 3).
 - Given the tokens so far, the model outputs a probability for every possible next token. An illustrative example (the numbers are made up):
@@ -93,7 +111,7 @@ Repeat:        the new text is fed back in to get the token after that (".", the
 ```
 
 - Answering a question works the same way. Your question is the "text so far", and the answer is built one token at a time. It works because the model was trained on enormous amounts of text where questions are followed by answers, and then fine-tuned to behave like an assistant (section 4).
-- Because it generates likely-sounding text and does not check a source of truth, it can be wrong (see [7. Safety and risks](#7-safety-and-risks)).
+- Because it generates likely-sounding text and does not check a source of truth, it can be wrong (see [9. Safety and risks](#9-safety-and-risks)).
 - Its knowledge stops at a training cutoff. Tools such as web search and code execution reduce both problems (see [6. Agents](#6-agents)).
 
 **Two phases: training and inference**
@@ -191,6 +209,32 @@ flowchart LR
 **Training versus inference**
 - During training the weights change. During inference (using the model) the weights are fixed and the network only does calculations.
 
+**Training vocabulary you will hear**
+- **Train / validation / test split:** learn on the training set, tune choices on the validation set, report the final score on a test set the model never saw. Mixing them up gives scores that look better than reality.
+- **Batch:** the group of examples processed before each weight update. **Epoch:** one full pass over the training data.
+- **Optimizer:** the exact update rule built on gradient descent. **Adam** (and variants such as AdamW) is the common default.
+- **Regularization:** techniques that fight overfitting, such as **dropout** (randomly switch off some neurons during training) and **weight decay** (keep weights small). **Early stopping** halts training when validation scores stop improving.
+- **Softmax:** the function that turns a list of raw scores into probabilities that add up to 1. **Cross-entropy** is the usual loss for "pick the right class or token".
+
+**Measuring a classifier**
+- **Accuracy** (share of correct answers) misleads when one class is rare. If 1% of emails are spam, a model that always says "not spam" is 99% accurate and useless.
+- **Precision:** of the items flagged, how many were right? **Recall:** of the items that should have been flagged, how many were caught? **F1** combines both.
+- Which one matters depends on the cost of each mistake: a fraud filter usually values recall; a filter that blocks customers values precision.
+
+**Other network shapes (architectures)**
+
+| Architecture | Built for | Note |
+|---|---|---|
+| CNN (convolutional) | Images | Slides small learned filters across the picture to detect edges, then shapes |
+| RNN / LSTM | Sequences (text, time series) | Reads one step at a time with a running memory; replaced by transformers for language because it is slow to train and forgets long-range detail |
+| Transformer | Text, code, and now images and audio | Attention lets every token look at the others in parallel (section 3) |
+| Diffusion model | Images, video, audio generation | Learns to turn random noise into a picture step by step |
+
+Transformers come in three layouts:
+- **Encoder-only** (for example BERT): reads the whole text at once, both directions. Good for understanding tasks and embeddings.
+- **Decoder-only** (GPT-style, most chat LLMs): generates text left to right, one token at a time.
+- **Encoder-decoder** (for example T5): reads an input, then writes an output. Classic for translation.
+
 **Transformers**
 - The architecture behind modern LLMs: a neural network with an attention component that lets each token look at the others. The building blocks are the ones above. Details in section 3.
 
@@ -273,6 +317,12 @@ flowchart LR
 - **Cost:** every token is compared with every earlier token, so the work grows roughly with the square of the length. That is why long contexts are expensive.
 - This is the mechanism behind "recall" within a conversation (section 5).
 
+**A few more internals worth knowing by name**
+- **Residual connections and layer normalization:** each layer adds its result to its input instead of replacing it, and keeps the numbers in a stable range. Without these tricks, stacks of 100 layers would not train.
+- **Tokenizer algorithm:** most tokenizers are built with **BPE** (byte-pair encoding): start from single characters or bytes and repeatedly merge the most common pairs into new tokens.
+- **Mixture of experts (MoE):** instead of one big MLP per layer, there are many smaller "expert" MLPs and a small router that sends each token to only a few. The model has many parameters in total but uses only a fraction per token, so it is cheaper to run than its size suggests.
+- **KV cache:** during generation, the keys and values of earlier tokens do not change, so they are stored and reused instead of recomputed for every new token. It makes generation much faster but uses a lot of GPU memory for long contexts (section 7).
+
 **Context window (context length)**
 - The model's entire working space for a single call, measured in tokens. Everything it can use to produce the next token must fit inside it. Think of a desk of fixed size: the model can only work with what is on the desk, and the desk is cleared after each call.
 - What it contains: the system prompt, tool definitions, the whole conversation so far (your messages and the model's replies), tool results (search results, file contents, command output), and the reply being written.
@@ -292,6 +342,7 @@ flowchart TB
   - It fills up. Every turn adds to it, and big pasted files or tool outputs fill it faster.
   - Cost and speed: more tokens means more compute, so long contexts are slower and more expensive.
   - Quality: details buried in a very long context can be overlooked, even inside the limit.
+    Studies found models use information at the start and end of a long context better than the middle (**"lost in the middle"**), so put key instructions and the question where they are easy to find.
 - Context length is working memory; parameters are long-term learned knowledge. They are separate things. How this affects what the model "remembers" is in [5. Memory](#5-memory); what harnesses do when it fills up is in [6. Agents](#6-agents).
 
 **Generating a reply: picking the next token**
@@ -359,6 +410,19 @@ flowchart LR
 
 **Scaling**
 - Bigger models, more data, and more compute generally improve performance in fairly predictable ways (**scaling laws**), but cost grows too.
+
+**Cheaper ways to adapt or shrink a model**
+- **LoRA / PEFT** (parameter-efficient fine-tuning): freeze the original weights and train a small add-on (an **adapter**) of a few million numbers. Much cheaper than full fine-tuning, and one base model can carry many adapters.
+- **Distillation:** a small "student" model is trained to copy the outputs of a large "teacher". Many small, fast models are made this way.
+- **Quantization** (section 3) shrinks a model after training.
+
+**Open-weight versus closed models**
+- **Closed (API-only):** you send requests to the provider's servers. Usually the most capable; no hardware to run; your data goes to the provider under their terms.
+- **Open-weight:** the weights are published, so you can download and run the model on your own hardware or cloud. More control, privacy, and customization (fine-tuning); you own the serving and scaling work (section 7).
+
+**Benchmarks**
+- Standard public test sets (knowledge quizzes, math, coding tasks such as fixing real GitHub issues) used to compare models.
+- Treat them with care: test questions can leak into training data (**contamination**), and a high benchmark score does not guarantee good results on your task. Your own evals (section 6) matter more.
 
 **After training**
 - The weights are frozen. Chatting with the model never changes them. That is why anything the model "remembers" about you has to come from somewhere else (section 5).
@@ -516,6 +580,10 @@ sequenceDiagram
 - The model was called twice, and the second call included everything from the first.
 - **Message roles:** `system` (standing instructions from the builder), `user` (you), `assistant` (the model's replies and tool requests), `tool` (results from tools). Chat APIs are stateless, so the app sends the full list every time (section 3).
 
+**Prompt and context engineering**
+- **Prompt engineering** is writing the instructions well: be specific about the goal, audience, and format; give a few examples (**few-shot**); ask for step-by-step reasoning on hard problems (**chain of thought**), or use a reasoning model; ask for **structured output** (a JSON schema) when code will read the answer.
+- **Context engineering** is the bigger version for agents: deciding what goes into the context window at each step (instructions, which tools, which retrieved documents, which history, what to summarize or drop). Most agent quality problems are context problems: the model did not have, or could not find, the right information.
+
 **Components**
 
 1. **Model**: a pretrained, fine-tuned LLM that does the reasoning.
@@ -602,7 +670,7 @@ flowchart LR
 ```
 
 Without a standard, N agent products x M apps means N x M custom integrations. With MCP each side implements the protocol once: N + M.
-- **Caution:** servers run code and can see data. Connect only ones you trust, and treat what they return as untrusted input (section 7).
+- **Caution:** servers run code and can see data. Connect only ones you trust, and treat what they return as untrusted input (section 9).
 
 **Retrieval (RAG)**
 
@@ -631,6 +699,13 @@ flowchart TB
 ```
 
 Where it goes wrong: poor chunking (a fact split across chunks), retrieving the wrong or irrelevant chunks, or the model ignoring or misreading the supplied text. Check what was retrieved before blaming the model.
+
+Ways production RAG improves on the basic version:
+- **Hybrid search:** combine meaning-based vector search with classic keyword search (such as **BM25**), which is better at exact names, IDs, and error codes.
+- **Reranking:** fetch, say, 50 candidates quickly, then use a slower, more accurate model to reorder them and keep the best 5.
+- **Metadata filters:** restrict the search by date, product, customer, or permissions, so a user never retrieves documents they are not allowed to see.
+- **Approximate nearest neighbor (ANN) indexes** such as **HNSW** make similarity search fast over millions of vectors by trading a little accuracy for a lot of speed.
+- **GraphRAG** and similar approaches store entities and their relationships, which helps with questions that connect many documents.
 
 **Evals and observability**
 - An **eval** is a test set of tasks plus a way to score the results. It is how you tell whether a change actually helped.
@@ -672,6 +747,36 @@ flowchart LR
   X --> LOG["Log to trace"] --> O["Result back<br/>to the model"]
 ```
 
+**Common building patterns**
+
+Anthropic's "Building effective agents" names a handful of patterns that cover most real systems. The first four are workflows (you fix the structure); the last is the most agent-like.
+
+| Pattern | How it works | Example |
+|---|---|---|
+| Prompt chaining | Step 1's output feeds step 2, with checks between steps | Write an outline, check it, then write the document |
+| Routing | A first call classifies the input and sends it to a specialized prompt or model | Refund requests to one flow, tech support to another |
+| Parallelization | Several calls run at once on parts of the task, or vote on the same task | Review code for security, style, and bugs in parallel |
+| Evaluator-optimizer | One call produces, another critiques, repeat until good enough | Draft a translation, critique it, revise |
+| Orchestrator-workers | A lead model breaks the task down at run time and hands pieces to workers | A research agent sends subagents to search different topics |
+
+```mermaid
+flowchart LR
+  G["Goal"] --> O["Orchestrator<br/>plans and splits the task"]
+  O --> W1["Worker / subagent 1<br/>own context window"]
+  O --> W2["Worker / subagent 2"]
+  O --> W3["Worker / subagent 3"]
+  W1 -- "short summary" --> O
+  W2 -- "short summary" --> O
+  W3 -- "short summary" --> O
+  O --> R["Combined result"]
+```
+
+- **Why subagents help:** each worker gets a fresh, focused context and returns only a summary, so the lead agent's window is not flooded with every search result. The cost is more total tokens and more moving parts.
+- **Computer use and browser agents:** agents that see screenshots and click and type like a person. Useful when there is no API, but slower and easier to trick than tool calls.
+- **Frameworks and SDKs** (for example LangGraph, the OpenAI Agents SDK, the Claude Agent SDK, CrewAI) provide the loop, tool wiring, memory, and tracing for you. They change fast; learn the hand-built loop first so you know what they hide.
+- **Agent-to-agent protocols:** MCP connects an agent to tools. Protocols such as **A2A** (Agent2Agent) aim to let separately built agents discover each other and hand off tasks.
+- **Long-running agents are distributed systems:** they need saved checkpoints so a crash does not restart from zero (**durable execution**), retries with backoff, timeouts, and **idempotent** tools, so that repeating a call (for example "send invoice") does not do it twice.
+
 **Context management: what happens when the window fills up**
 
 Without handling, the call fails or the oldest text gets dropped. Harnesses use a few strategies:
@@ -704,9 +809,113 @@ After:   [system prompt] [summary of turns 1-80] [recent turns]   <- lots of roo
 
 ---
 
+## 7. Running models in production
+
+**In short:** serving an LLM is a systems problem: latency, throughput, GPU memory, and cost. Most of the techniques below exist because generating text one token at a time is expensive.
+
+**The two stages of every request**
+- **Prefill:** the model reads the whole prompt in one parallel pass and builds the KV cache (section 3). Limited by raw compute. Long prompts mean a longer wait before the first token.
+- **Decode:** the model then generates one token at a time, each step reusing the KV cache. Limited by how fast the GPU can read weights from memory, not by math.
+- This is why output tokens cost more than input tokens, and why a long reply is slow even when the prompt is short.
+
+```mermaid
+flowchart LR
+  P["Prompt tokens"] --> PF["Prefill<br/>all prompt tokens in parallel<br/>builds the KV cache"]
+  PF --> FT(["First token<br/>TTFT"])
+  FT --> DC["Decode<br/>one token per step<br/>reads + extends KV cache"]
+  DC -- "next token" --> DC
+  DC --> END(["End marker or length limit"])
+```
+
+**What to measure**
+
+| Metric | Meaning | Users notice it as |
+|---|---|---|
+| TTFT (time to first token) | Delay before output starts | "Is it frozen?" |
+| Output speed (tokens per second, or time per output token) | How fast text streams once started | Reading speed |
+| Throughput | Total tokens per second the server handles across all users | Cost and capacity |
+| Cost per request | Input + output tokens x price | The bill |
+| Error and rate-limit rate | Failed or throttled calls | Outages, retries |
+
+**Techniques that make it faster or cheaper**
+- **Streaming:** send tokens to the user as they are generated. Does not reduce total time, but feels much faster.
+- **Continuous batching:** a GPU serves many requests at once, adding and removing requests from the batch at every step instead of waiting for a whole batch to finish. The main reason a server can handle many users.
+- **Paged KV cache:** manages KV-cache memory in small pages (like operating-system virtual memory) so less GPU memory is wasted and more requests fit.
+- **Prompt (prefix) caching:** if many requests start with the same text (system prompt, tool definitions, a long document), the KV cache for that prefix is kept and reused. This is why re-sending a whole conversation each turn is much cheaper than it sounds, and why changing the start of a prompt (for example editing the system prompt or reordering tools) throws the cache away.
+- **Speculative decoding:** a small, fast "draft" model guesses several tokens ahead and the big model checks them in one step. Same output, fewer slow steps.
+- **Quantization and distillation** (sections 3 and 4): smaller, cheaper models.
+- **Model routing / cascades:** send easy requests to a small cheap model and hard ones to a large model.
+- **Semantic caching:** reuse a stored answer when a new question means the same as an earlier one. Risky when answers depend on who is asking or on fresh data.
+
+**A typical production setup**
+
+```mermaid
+flowchart LR
+  APP["Your app or agent"] --> GW["AI gateway<br/>auth, rate limits, retries,<br/>fallback, cost tracking"]
+  GW --> API["Hosted model APIs"]
+  GW --> SELF["Self-hosted models<br/>serving engine on GPUs"]
+  GW -. "every call" .-> OBS[("Traces, metrics, logs")]
+  OBS --> EV["Evals and dashboards<br/>quality, latency, cost"]
+```
+
+- **Serving engines** run open-weight models efficiently on GPUs (examples: vLLM, SGLang, TensorRT-LLM, Hugging Face TGI; Ollama and llama.cpp for laptops). They implement continuous batching, paged KV cache, and quantization.
+- **AI gateway:** one entry point in front of all model providers, giving retries, fallback when a provider is down, rate limiting, per-team budgets, and logging.
+- **Observability for LLMs:** traces of every model call and tool call (prompt, response, tokens, latency, cost, errors), grouped per request or agent run. **OpenTelemetry** has semantic conventions for generative AI so these traces fit the tools you already use; LLM-specific tools include Langfuse, LangSmith, and Arize Phoenix.
+- **LLMOps:** version prompts like code, run evals in CI so a prompt or model change cannot ship if scores drop, watch live quality (user feedback, sampled LLM-as-judge scoring), and roll out changes gradually (A/B tests, canaries).
+
+---
+
+## 8. Agentic software development
+
+**In short:** coding agents apply the agent loop of section 6 to a code repository: they read files, edit them, run commands and tests, and repeat. The engineer's job shifts toward specifying the work, giving the agent ways to check itself, and reviewing the result.
+
+**What a coding agent is**
+- Tools such as Claude Code, GitHub Copilot (agent mode and the cloud coding agent), Cursor, OpenAI Codex, and Gemini CLI. They differ in interface (terminal, IDE, cloud), but share the same core: an LLM with tools for reading and editing files, searching code, and running shell commands.
+- **Instruction files** give the agent standing project knowledge, loaded every session: `AGENTS.md` (a cross-tool convention), `CLAUDE.md`, `.github/copilot-instructions.md`. Put build and test commands, code conventions, architecture notes, and "never do" rules there.
+- Other building blocks: **slash commands** (saved prompts), **hooks** (scripts that run automatically, for example a formatter after every edit), **permissions** (which commands run without asking), **MCP servers** (issue trackers, databases, docs), and **subagents**.
+
+**A reliable working loop**
+
+```mermaid
+flowchart LR
+  E["Explore<br/>read the relevant code"] --> PL["Plan<br/>agree the approach"] --> I["Implement<br/>small steps"] --> V{"Verify<br/>tests, linter, types, run it"}
+  V -- "fails" --> I
+  V -- "passes" --> RV["Human review<br/>of the diff"] --> C["Commit / PR<br/>CI runs again"]
+```
+
+- **Give it a way to check its own work.** Tests, type checkers, linters, and a command that runs the app turn guessing into a loop with feedback. Test-driven development fits agents well: write or agree the failing tests first, then let the agent make them pass.
+- **Plan before code** on anything non-trivial; correct the plan, not 500 lines of code.
+- **Keep tasks small** and the context focused; start a fresh session per task.
+- **Review everything** like a pull request from a fast new teammate: correctness, security, unnecessary changes, tests that were weakened to pass.
+- **Parallel agents** can work on separate tasks in separate **git worktrees** (separate checkouts of the same repository) without stepping on each other.
+- **Risks:** confident but wrong code, quietly deleted or skipped tests, invented package names (an attacker can publish a package under a commonly hallucinated name), secrets in prompts or logs, and prompt injection from files, issues, or web pages the agent reads (section 9). Use least-privilege permissions and keep CI as the final gate.
+
+**Vibe coding versus spec-driven development**
+- **Vibe coding:** describe what you want in chat, accept what comes out, fix by prompting again. Fast for prototypes and throwaway scripts; drifts and breaks down on larger or long-lived systems because the intent lives only in a chat history.
+- **Spec-driven development (SDD):** write down what to build and why (the spec), then the technical plan, then a task list, and have the agent implement from those files. The documents become the durable source of truth that humans review and that every agent session reloads.
+
+**GitHub Spec Kit (brief)**
+- Repo: https://github.com/github/spec-kit (docs: https://github.github.com/spec-kit/)
+- An open-source (MIT) toolkit from GitHub that brings spec-driven development to whichever coding agent you use (Copilot, Claude Code, Gemini CLI, Codex, Cursor and many more).
+- A `specify` command-line tool (Python, installed with `uv`) sets up the project: `uv tool install specify-cli`, then `specify init my-project --integration copilot` (pick your agent).
+- The work then happens through slash commands inside the agent, each producing a Markdown file that feeds the next step:
+
+```mermaid
+flowchart LR
+  CO["Constitution<br/>project principles"] --> SP["Specify<br/>what and why"] --> PL["Plan<br/>tech stack, design"] --> TK["Tasks<br/>ordered work items"] --> IM["Implement"] --> CV{"Converge<br/>matches the spec?"}
+  CV -- "not yet" --> IM
+  CV -- "converged" --> D["Done"]
+```
+
+- Optional steps help along the way: clarifying open questions in the spec, quality checklists, and checking that spec, plan, and tasks agree.
+- It also has extensions (for example bug fixing and idea assessment workflows), presets, and community add-ons. Command names have changed between versions, so check the README for the current ones.
+- Best fit: new projects, adding features to existing systems, and rebuilding legacy systems from a spec of what they should do.
+
+---
+
 # Part C: Reference
 
-## 7. Safety and risks
+## 9. Safety and risks
 
 **In short:** the model produces plausible text, can be fed bad input, and can act through tools, so each of those needs a safeguard.
 
@@ -758,12 +967,20 @@ flowchart LR
 
 ---
 
-## 8. Glossary
+## 10. Glossary
 
 Terms are grouped to match the sections above, alphabetical within each group.
 
 ### Neural network basics (section 2)
+- **Adam / optimizer**: the exact rule used to update weights from gradients; Adam is the common default.
 - **Backpropagation**: computes how much each weight contributed to the loss, working backwards from the output.
+- **Batch / epoch**: a group of examples per weight update / one full pass over the training data.
+- **Classification / regression**: predicting a category / predicting a number.
+- **CNN / RNN / LSTM**: older network types for images (CNN) and sequences (RNN, LSTM).
+- **Diffusion model**: a generator that turns random noise into an image (or audio, video) step by step.
+- **Dropout**: randomly switching off neurons during training to reduce overfitting.
+- **Encoder-only / decoder-only**: transformer layouts for understanding (BERT-style) versus generating (GPT-style).
+- **Feature**: an input variable a model uses, such as "number of past purchases".
 - **Gradient descent**: nudges weights in the direction that reduces the loss.
 - **Layer**: a group of neurons whose outputs feed the next group.
 - **Learning rate**: how big a step gradient descent takes at each update. Too large overshoots; too small is slow.
@@ -773,19 +990,28 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Non-linearity (activation function)**: the simple function after each weighted sum; lets stacked layers learn complex patterns.
 - **Overfitting**: memorizing training examples instead of learning general patterns, so the model does worse on new data.
 - **Parameters / weights**: the learned numbers inside the model. "Parameters" is the total count (70B = 70 billion).
+- **Precision / recall / F1**: how many flagged items were right / how many real cases were caught / a combined score.
+- **Softmax / cross-entropy**: turns scores into probabilities / the usual loss for predicting the right class or token.
+- **Supervised / unsupervised / self-supervised learning**: learning from labeled examples / from unlabeled data / from labels hidden inside the data itself.
+- **Train / validation / test split**: separate data for learning, for tuning choices, and for the final honest score.
 - **Vector**: a list of numbers. Embeddings are vectors.
 
 ### Inside an LLM (section 3)
 - **Attention**: the mechanism that lets each token gather information from other tokens, weighted by relevance.
+- **BPE (byte-pair encoding)**: the usual way tokenizers are built, by merging common character pairs into tokens.
 - **Context window**: the model's working space for one call: the maximum amount of text (in tokens) it can consider at once, covering system prompt, conversation, tool results, and the reply.
 - **Embedding**: a list of numbers representing meaning, so similar things sit close together.
 - **Embedding model**: a separate model that turns a piece of text into one vector, for searching by meaning (used in RAG). Not the same as the LLM's internal embedding table.
+- **KV cache**: stored keys and values of earlier tokens, reused so each new token does not recompute them.
 - **LLM (large language model)**: a neural network trained to predict the next token in text.
+- **Lost in the middle**: models tend to use information at the start and end of a long context better than in the middle.
+- **Mixture of experts (MoE)**: many expert MLPs per layer with a router that picks a few per token; large total size, lower cost per token.
 - **MLP (feed-forward network)**: the per-token processing block in each transformer layer; research suggests it holds much of the stored knowledge.
 - **Multimodal model**: a model that handles more than text, such as images or audio.
 - **Positional information**: data added to token vectors so the model knows word order.
 - **Quantization**: storing weights in fewer bits (such as 8 or 4 instead of 16) to cut memory, at some cost in quality.
 - **Query, key, value**: the three vectors each token produces in attention: what it is looking for, what it offers, and the information it carries.
+- **Residual connection / layer normalization**: tricks that keep very deep stacks of layers trainable.
 - **Sampling (top-p / top-k)**: how the next token is chosen from the probabilities. Top-k and top-p limit the choice to the most likely candidates.
 - **Temperature**: a randomness setting. Low is more predictable, high is more varied.
 - **Token**: a chunk of text (roughly three quarters of a word) that the model reads and writes.
@@ -796,9 +1022,11 @@ Terms are grouped to match the sections above, alphabetical within each group.
 ### Training (section 4)
 - **Alignment**: making the model's behavior match human intentions and values.
 - **Base model**: a pretrained model that continues text but is not yet an assistant.
+- **Contamination**: benchmark test questions leaking into training data, inflating scores.
 - **Distillation**: training a smaller model to imitate a larger one.
 - **Fine-tuning**: further training on narrower data to specialize or adjust behavior.
 - **Instruct (chat) model**: a base model after post-training, made to follow instructions and converse.
+- **LoRA / PEFT**: fine-tuning a small add-on (adapter) instead of all the weights.
 - **Post-training**: all training after pretraining (fine-tuning and feedback training).
 - **Pretraining**: learning from huge amounts of raw text by predicting the next token.
 - **Reasoning model**: a model trained to produce intermediate thinking before its final answer.
@@ -809,6 +1037,7 @@ Terms are grouped to match the sections above, alphabetical within each group.
 ### Using models
 - **API**: a way for programs to send requests to a service, such as a model provider.
 - **Chain of thought / reasoning**: the model works through intermediate steps before answering.
+- **Context engineering**: choosing what goes into the context window at each step of an agent's work.
 - **Few-shot / zero-shot**: giving examples in the prompt, or none.
 - **Inference**: running the trained model to produce output, as opposed to training it.
 - **JSON**: a common text format for structured data, used for tool inputs and structured output.
@@ -821,22 +1050,31 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Structured output**: forcing replies into a format like JSON so code can parse them.
 
 ### Memory and knowledge (sections 5 and 6)
+- **ANN index / HNSW**: a data structure that makes vector search fast by trading a little accuracy for speed.
+- **BM25**: a classic keyword-ranking method, combined with vector search in hybrid search.
 - **Chunking**: splitting documents into pieces for retrieval.
 - **Compaction**: summarizing the conversation so far and starting a fresh context window with the summary, to free up space. Lossy.
 - **Grounding**: tying answers to retrieved sources so they can be verified.
+- **Hybrid search**: combining keyword search and meaning-based vector search.
 - **Memory (product feature)**: saved notes about a user, stored outside the model and inserted into context in future chats. Not the same as the weights.
 - **RAG (retrieval-augmented generation)**: fetch relevant documents and put them in the prompt before the model answers.
+- **Reranking**: re-scoring retrieved candidates with a slower, more accurate model and keeping the best.
 - **Similarity search**: finding the stored vectors closest in meaning to a query vector.
 - **Truncation**: dropping the oldest messages when the context window is full. Deletes content, unlike compaction, which compresses it.
 - **Vector database**: stores embeddings so you can search by meaning.
 
 ### Agents (section 6)
+- **A2A (Agent2Agent)**: a protocol for agents built by different teams to discover each other and hand off tasks.
 - **Agent**: an LLM that plans, calls tools, observes results, and iterates toward a goal.
 - **Agent loop**: the repeating cycle of calling the model, running the tool it requests, and appending the result.
+- **Computer use**: an agent operating a screen (screenshots, clicks, typing) instead of calling APIs.
+- **Durable execution**: saving an agent's progress so it can resume after a crash instead of restarting.
 - **Harness / scaffold**: the code around the model that runs the loop, tools, and permissions.
+- **Idempotent**: safe to repeat; doing it twice has the same effect as once.
 - **MCP (Model Context Protocol)**: an open standard for connecting models to tools and data sources through servers.
 - **Multi-agent / subagent**: several agents, or helper agents, each handling part of a task.
 - **Observability**: being able to see what the system did, through logs and traces of every model call and tool call.
+- **Orchestrator-workers**: a lead agent splits a task at run time and hands parts to worker agents.
 - **Progressive (on-demand) loading**: keeping only a short name and description in context and loading the full content when a task needs it. Saves context tokens. Used by skills.
 - **ReAct**: a pattern where the model reasons, acts (calls a tool), observes the result, and repeats.
 - **Sandbox**: an isolated environment where an agent's actions cannot affect anything outside it.
@@ -846,7 +1084,27 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Tool use / function calling**: the model emits a structured request for your code to execute.
 - **Workflow**: a fixed sequence of steps you design, with LLM calls inside. Contrast with an agent, where the model chooses the steps.
 
-### Safety and quality (section 7)
+### Production (section 7)
+- **AI gateway**: a single entry point in front of model providers for auth, rate limits, retries, fallback, and cost tracking.
+- **Continuous batching**: serving many requests together on one GPU, adding and removing them at every step.
+- **LLMOps**: practices for running LLM features: prompt versioning, evals in CI, monitoring, gradual rollout.
+- **Prefill / decode**: reading the whole prompt in parallel / generating output one token at a time.
+- **Serving engine**: software that runs models efficiently on GPUs (for example vLLM).
+- **Speculative decoding**: a small draft model proposes tokens that the large model verifies in one step.
+- **Throughput**: total tokens per second a server handles across all users.
+- **TTFT (time to first token)**: the delay before a reply starts appearing.
+
+### Agentic software development (section 8)
+- **AGENTS.md / CLAUDE.md**: instruction files in a repository that coding agents load every session.
+- **Coding agent**: an agent with tools to read, edit, and run code in a repository.
+- **Constitution (Spec Kit)**: a project's standing principles that every later spec, plan, and task must follow.
+- **Git worktree**: an extra checkout of the same repository, so parallel agents do not collide.
+- **Hook**: a script that runs automatically at a point in an agent's work, such as after each file edit.
+- **Spec Kit**: GitHub's open-source toolkit for spec-driven development with coding agents.
+- **Spec-driven development (SDD)**: writing the spec, plan, and tasks first and having the agent implement from them.
+- **Vibe coding**: building by chatting and accepting output without a written spec; fast but fragile at scale.
+
+### Safety and quality (section 9)
 - **Backdoor**: a hidden behavior planted in a model during training that activates on a secret trigger.
 - **Benchmark**: a standard set of tests used to compare models.
 - **Data poisoning**: corrupting training data to change model behavior.
@@ -861,7 +1119,7 @@ Terms are grouped to match the sections above, alphabetical within each group.
 
 ---
 
-## 9. Skills and learning path
+## 11. Skills and learning path
 
 **In short:** building models is research and infrastructure work; building agents is software engineering with an LLM as one component. Both need the same base understanding (sections 1 to 6).
 
@@ -985,12 +1243,11 @@ gantt
 
 ---
 
-## 10. Open questions and planned topics
+## 12. Open questions and planned topics
 
 **Planned topics** (next to add):
-- Hands-on code examples for the API, tools, and the agent loop (after the Python weeks in section 9)
+- Hands-on code examples for the API, tools, and the agent loop (after the Python weeks in section 11)
 - Multimodal models
-- Prompt caching and cost control in detail
 - Writing good tool descriptions and system prompts
 
 **Open questions:**
@@ -1001,16 +1258,18 @@ gantt
 
 ---
 
-## 11. Resources
+## 13. Resources
 
 Add links, papers, courses, and notes here.
 
 - Anthropic docs: https://docs.claude.com
 - Anthropic prompt engineering overview: https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview
+- Anthropic, "Building effective agents" (agent patterns, section 6): https://www.anthropic.com/engineering/building-effective-agents
+- GitHub Spec Kit (section 8): https://github.com/github/spec-kit
 
 ---
 
-## 12. Changelog
+## 14. Changelog
 
 - 2026-12-14: Created. Added LLM basics, agent architecture, glossary, risks, learning path.
 - 2026-12-14 (rev 2): Added tokens, embeddings, parameters/weights, training, context length. Added glossary terms.
@@ -1022,3 +1281,4 @@ Add links, papers, courses, and notes here.
 - 2026-12-14 (rev 8): Added "Tools versus skills" subsection to section 6 (two-halves model of tools, on-demand loading of skills, comparison tables, context vs harness sketch). Added glossary terms: tool definition, tool implementation, progressive loading; updated skill entry.
 - 2026-12-14 (rev 9): Gap fixes after a top-to-bottom read. Section 1: where LLMs fit, worked next-token example, training vs inference, pipeline key. Section 2: neuron example, vectors and matrices, loss and gradient descent intuition, overfitting. Section 3: attention explained, positional information, sampling and temperature, token scale, input vs output limits, two meanings of embedding, quantization. Section 4: training data, base vs instruct models, RLHF steps, reasoning models, scaling, how to give a model new information. Section 5: links to attention and RAG. Section 6: single call vs workflow vs agent, worked tool-call example with message roles, ReAct and stop conditions, MCP, RAG steps, evals and observability, guardrails. Section 7: prompt injection example and mitigations, jailbreaks, privacy, bias, backdoor defined. Glossary: about 40 new terms; temperature moved to section 3 group. Labeled product-specific content.
 - 2026-12-15 (rev 10): Added Mermaid diagrams: where LLMs fit, training vs inference, pipeline, neuron, learning loop, transformer stack, attention, context window, sampling, training pipeline, RLHF, new-information decision, memory, agent loop, call/workflow/agent decision, tool-call sequence, ReAct, tools vs skills, MCP, RAG, evals loop, guardrails, prompt injection, two paths, 3-month Gantt. Replaced the ASCII-art structure diagrams; kept worked examples as text. Fixed ai.html (broken CDN links) and added Mermaid rendering and heading anchors.
+- 2026-12-15 (rev 11): Filled gaps. Section 1: kinds of learning, classical ML vs deep learning. Section 2: training vocabulary, classifier metrics, other architectures and transformer layouts. Section 3: residual connections, BPE, mixture of experts, KV cache, lost in the middle. Section 4: LoRA/PEFT, distillation, open vs closed models, benchmarks. Section 6: prompt and context engineering, production RAG, building patterns with orchestrator diagram, subagents, computer use, frameworks, A2A, durable execution. New section 7 (running models in production) and section 8 (agentic software development, including a brief on GitHub Spec Kit). Old sections 7 to 12 renumbered 9 to 14. Glossary: about 45 new terms in new Production and Agentic development groups and existing groups.
