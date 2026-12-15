@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Knowledge Base</title>
+  <link rel="stylesheet" href="https://cloudflare.com">
+  <script src="https://jsdelivr.net"></script>
+  <style>
+    body {
+      box-sizing: border-box;
+      min-width: 200px;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 45px 24px;
+      background-color: #ffffff;
+    }
+    @media (max-width: 767px) {
+      body { padding: 20px 16px; }
+    }
+  </style>
+</head>
+<body>
+  <article id="content" class="markdown-body">Loading...</article>
+  <script>
+    fetch('AI.md')
+      .then(response => response.text())
+      .then(markdown => {
+        document.getElementById('content').innerHTML = marked.parse(markdown);
+      })
+      .catch(err => {
+        document.getElementById('content').textContent = 'Failed to load AI.md: ' + err;
+      });
+  </script>
+</body>
+</html>
