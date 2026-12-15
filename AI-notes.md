@@ -1,6 +1,6 @@
 # Notes for maintaining ai.md
 
-This file is for whoever edits [ai.md](ai.md). It is not part of the guide itself. The guide is published at https://rahulchilukuri.github.io/rahulchilukuri/ai.html.
+This file is for whoever edits [ai.md](ai.md). It is not part of the guide itself. The guide is published at https://rahulchilukuri.github.io/ai-guide/ (repository: https://github.com/rahulchilukuri/ai-guide).
 
 ## Where new notes go
 
@@ -33,7 +33,7 @@ This file is for whoever edits [ai.md](ai.md). It is not part of the guide itsel
 
 ## Diagrams
 
-Written in Mermaid (code blocks tagged `mermaid`). GitHub renders them, and so does `ai.html`. Use a diagram for flows, loops and "where does this live" questions; keep worked examples (actual numbers, actual messages) as plain text blocks. If a diagram has a syntax error, `ai.html` shows its source with a note and the rest of the page still loads.
+Written in Mermaid (code blocks tagged `mermaid`). GitHub renders them, and so does `index.html`. Use a diagram for flows, loops and "where does this live" questions; keep worked examples (actual numbers, actual messages) as plain text blocks. If a diagram has a syntax error, `index.html` shows its source with a note and the rest of the page still loads.
 
 ## Planned topics
 
@@ -63,3 +63,4 @@ Written in Mermaid (code blocks tagged `mermaid`). GitHub renders them, and so d
 - 2026-12-15 (rev 12): Restructured for first-time readers. Added "Start here" (five-line summary, first words, how to read). Section 1 now leads with the next-token example; the AI/ML taxonomy moved to a "Going deeper" block at its end. Section 2's extra vocabulary, classifier metrics and architectures moved into a "Going deeper" block. Defined harness, system prompt, tools, RAG, GPU, API, JSON and schema where first used, and added seven "Big picture" glossary terms. Replaced bold pseudo-headings with real headings and added a jump list to section 6. Moved the update guide, planned topics and changelog to this file and the 3-month plan to AI-study-plan.md. Rewrote ai.html: a failing diagram no longer blanks the page, and added a sidebar contents and back-to-top link.
 - 2026-12-15 (rev 13): Renamed AI.md to ai.md (lowercase, to match ai.html; GitHub Pages file names are case-sensitive). Updated ai.html and the links in the notes and study-plan files.
 - 2026-12-15 (rev 14): Section 6: added "Building a tool" (definition, implementation, loop wiring, testing, design habits) and "Building a skill" (folder layout, SKILL.md, writing the description, three loading levels, testing, where to put it) worked examples. Expanded MCP with roles, the three server offerings (tools, resources, prompts), transports (stdio, Streamable HTTP), the messages on the wire, a small Python server, connecting it to a host, and security and context-cost guidance. Added "Choosing: tool, skill, MCP server, or instructions?" with a decision diagram. Glossary: 11 new terms. Practice checklist: write a skill, wrap a tool as an MCP server. Code examples were run; the MCP example targets version 2 of the official Python SDK (the class is named FastMCP in 1.x).
+- 2026-12-15 (rev 15): Moved the guide out of rahulchilukuri/rahulchilukuri into its own public repository, rahulchilukuri/ai-guide, keeping only the AI commits. ai.html renamed to index.html so the page is served at the site root; links and the GitHub fallback URL updated; added README.md and .nojekyll.

@@ -1562,7 +1562,7 @@ You do not need to train a model. You need to build reliable systems around one.
 
 ### Study plan
 
-A week-by-week 3-month plan for the agents track (about 1 hour a day), with a progress tracker and a failure journal, is kept in a separate file: [AI-study-plan.md](https://github.com/rahulchilukuri/rahulchilukuri/blob/master/AI-study-plan.md).
+A week-by-week 3-month plan for the agents track (about 1 hour a day), with a progress tracker and a failure journal, is kept in a separate file: [AI-study-plan.md](https://github.com/rahulchilukuri/ai-guide/blob/master/AI-study-plan.md).
 
 ### Practice checklist
 
