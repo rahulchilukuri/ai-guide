@@ -49,10 +49,25 @@
       });
     }
 
+    // Opened from disk (file://), browsers block fetch() of the local AI.md,
+    // so fall back to the copy on GitHub.
+    const SOURCES = ['AI.md', 'https://raw.githubusercontent.com/rahulchilukuri/rahulchilukuri/master/AI.md'];
+    async function loadMarkdown() {
+      let lastErr;
+      for (const url of SOURCES) {
+        try {
+          const response = await fetch(url, { cache: 'no-cache' });
+          if (response.ok) return await response.text();
+          lastErr = new Error(url + ': ' + response.status);
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr;
+    }
+
     try {
-      const response = await fetch('AI.md');
-      if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
-      const markdown = await response.text();
+      const markdown = await loadMarkdown();
       const content = document.getElementById('content');
       content.innerHTML = marked.parse(markdown);
       addHeadingIds(content);
