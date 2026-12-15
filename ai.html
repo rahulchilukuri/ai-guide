@@ -4,8 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Knowledge Base</title>
-  <link rel="stylesheet" href="https://cloudflare.com">
-  <script src="https://jsdelivr.net"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown-light.min.css">
   <style>
     body {
       box-sizing: border-box;
@@ -18,19 +17,62 @@
     @media (max-width: 767px) {
       body { padding: 20px 16px; }
     }
+    .markdown-body pre.mermaid {
+      background: none;
+      text-align: center;
+      overflow-x: auto;
+    }
   </style>
 </head>
 <body>
   <article id="content" class="markdown-body">Loading...</article>
-  <script>
-    fetch('AI.md')
-      .then(response => response.text())
-      .then(markdown => {
-        document.getElementById('content').innerHTML = marked.parse(markdown);
-      })
-      .catch(err => {
-        document.getElementById('content').textContent = 'Failed to load AI.md: ' + err;
+  <script type="module">
+    import { marked } from 'https://cdn.jsdelivr.net/npm/marked@15/lib/marked.esm.js';
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' });
+
+    // GitHub-style heading ids so the Contents links (#1-big-picture etc.) work.
+    function addHeadingIds(root) {
+      const seen = {};
+      root.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(h => {
+        let slug = h.textContent.trim().toLowerCase()
+          .replace(/[^\w\- ]/g, '')
+          .replace(/ /g, '-');
+        if (seen[slug] !== undefined) {
+          seen[slug] += 1;
+          slug = slug + '-' + seen[slug];
+        } else {
+          seen[slug] = 0;
+        }
+        h.id = slug;
       });
+    }
+
+    try {
+      const response = await fetch('AI.md');
+      if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
+      const markdown = await response.text();
+      const content = document.getElementById('content');
+      content.innerHTML = marked.parse(markdown);
+      addHeadingIds(content);
+
+      // Turn ```mermaid code blocks into diagrams.
+      content.querySelectorAll('pre > code.language-mermaid').forEach(code => {
+        const pre = document.createElement('pre');
+        pre.className = 'mermaid';
+        pre.textContent = code.textContent;
+        code.parentElement.replaceWith(pre);
+      });
+      await mermaid.run({ querySelector: '.mermaid' });
+
+      if (location.hash) {
+        const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (target) target.scrollIntoView();
+      }
+    } catch (err) {
+      document.getElementById('content').textContent = 'Failed to load AI.md: ' + err;
+    }
   </script>
 </body>
 </html>
