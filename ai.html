@@ -108,9 +108,9 @@
       });
     }
 
-    // Opened from disk (file://), browsers block fetch() of the local AI.md,
+    // Opened from disk (file://), browsers block fetch() of the local ai.md,
     // so fall back to the copy on GitHub.
-    const SOURCES = ['AI.md', 'https://raw.githubusercontent.com/rahulchilukuri/rahulchilukuri/master/AI.md'];
+    const SOURCES = ['ai.md', 'https://raw.githubusercontent.com/rahulchilukuri/rahulchilukuri/master/ai.md'];
     async function loadMarkdown() {
       let lastErr;
       for (const url of SOURCES) {
@@ -250,7 +250,7 @@
       try {
         markdown = await loadMarkdown();
       } catch (err) {
-        content.textContent = 'Failed to load AI.md: ' + err;
+        content.textContent = 'Failed to load ai.md: ' + err;
         return;
       }
       content.innerHTML = marked.parse(markdown);
