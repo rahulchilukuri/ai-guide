@@ -3,29 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A plain-language guide to how AI assistants like ChatGPT, Claude and Gemini work, and how to build with them.">
   <title>AI Knowledge Base</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown-light.min.css">
   <style>
-    body {
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background-color: #ffffff; }
+    .layout {
       box-sizing: border-box;
-      min-width: 200px;
       max-width: 900px;
       margin: 0 auto;
       padding: 45px 24px;
-      background-color: #ffffff;
+    }
+    #toc { display: none; }
+    @media (min-width: 1180px) {
+      .layout {
+        max-width: 1260px;
+        display: grid;
+        grid-template-columns: 280px minmax(0, 900px);
+        gap: 40px;
+        justify-content: center;
+      }
+      #toc {
+        display: block;
+        position: sticky;
+        top: 16px;
+        align-self: start;
+        max-height: calc(100vh - 32px);
+        overflow-y: auto;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+        padding-right: 8px;
+      }
     }
     @media (max-width: 767px) {
-      body { padding: 20px 16px; }
+      .layout { padding: 20px 16px; }
     }
+    #toc .toc-title { font-weight: 600; margin: 0 0 8px 6px; color: #24292f; }
+    #toc ul { list-style: none; margin: 0; padding: 0; }
+    #toc a { color: #57606a; text-decoration: none; display: block; padding: 2px 6px; border-radius: 4px; }
+    #toc a:hover { background: #f3f4f6; color: #0969da; }
+    #toc a.active { background: #ddf4ff; color: #0969da; }
+    #toc li.part { margin: 14px 0 2px 6px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #8c959f; }
+    #toc li.h2 > a { font-weight: 500; color: #24292f; }
+    #toc li.h2 > a.active { color: #0969da; }
+    #toc ul.sub { display: none; margin: 2px 0 6px 10px; border-left: 1px solid #d0d7de; }
+    #toc li.open > ul.sub { display: block; }
+    #toc ul.sub a { padding-left: 10px; }
+    #top {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: #24292f;
+      color: #ffffff;
+      font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      text-decoration: none;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    #top.show { opacity: 0.85; pointer-events: auto; }
     .markdown-body pre.mermaid {
       background: none;
       text-align: center;
       overflow-x: auto;
     }
+    .markdown-body { overflow-wrap: break-word; }
+    .markdown-body pre { overflow-x: auto; }
+    .markdown-body table { display: block; max-width: 100%; overflow-x: auto; }
+    .markdown-body :not(pre) > code { overflow-wrap: anywhere; }
+    .markdown-body .diagram-note { color: #cf222e; font-size: 13px; margin-bottom: 4px; }
+    .markdown-body pre.diagram-failed { border: 1px dashed #cf222e; }
   </style>
 </head>
 <body>
-  <article id="content" class="markdown-body">Loading...</article>
+  <div class="layout">
+    <nav id="toc" aria-label="Contents"></nav>
+    <article id="content" class="markdown-body">Loading...</article>
+  </div>
+  <a id="top" href="#">Back to top</a>
   <script type="module">
     import { marked } from 'https://cdn.jsdelivr.net/npm/marked@15/lib/marked.esm.js';
     import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
@@ -66,28 +125,145 @@
       throw lastErr;
     }
 
-    try {
-      const markdown = await loadMarkdown();
+    // Sidebar contents: parts as labels, sections (h2) as links, their subsections (h3) shown for the section in view.
+    const toc = document.getElementById('toc');
+    const topLink = document.getElementById('top');
+    let tocEntries = [];
+
+    function buildToc(root) {
+      const title = document.createElement('div');
+      title.className = 'toc-title';
+      title.textContent = 'Contents';
+      const rootUl = document.createElement('ul');
+      let currentH2Li = null;
+      let currentSub = null;
+      let skippedTitle = false;
+      tocEntries = [];
+      root.querySelectorAll('h1, h2, h3').forEach(h => {
+        const tag = h.tagName;
+        if (tag === 'H1') {
+          if (!skippedTitle) { skippedTitle = true; return; }
+          const li = document.createElement('li');
+          li.className = 'part';
+          li.textContent = h.textContent;
+          rootUl.appendChild(li);
+          currentH2Li = null;
+          currentSub = null;
+          return;
+        }
+        if (tag === 'H2' && h.textContent.trim() === 'Contents') { currentH2Li = null; currentSub = null; return; }
+        const a = document.createElement('a');
+        a.href = '#' + h.id;
+        a.textContent = h.textContent;
+        if (tag === 'H2') {
+          const li = document.createElement('li');
+          li.className = 'h2';
+          li.appendChild(a);
+          const sub = document.createElement('ul');
+          sub.className = 'sub';
+          li.appendChild(sub);
+          rootUl.appendChild(li);
+          currentH2Li = li;
+          currentSub = sub;
+          tocEntries.push({ h, a, li });
+        } else if (currentSub) {
+          const li = document.createElement('li');
+          li.appendChild(a);
+          currentSub.appendChild(li);
+          tocEntries.push({ h, a, li: currentH2Li });
+        }
+      });
+      rootUl.querySelectorAll('ul.sub').forEach(u => { if (!u.children.length) u.remove(); });
+      toc.replaceChildren(title, rootUl);
+    }
+
+    let ticking = false;
+    function updateToc() {
+      ticking = false;
+      let active = null;
+      for (const e of tocEntries) {
+        if (e.h.getBoundingClientRect().top <= 80) active = e; else break;
+      }
+      tocEntries.forEach(e => e.a.classList.remove('active'));
+      toc.querySelectorAll('li.open').forEach(li => li.classList.remove('open'));
+      if (active) {
+        active.a.classList.add('active');
+        active.li.classList.add('open');
+        const r = active.a.getBoundingClientRect();
+        const t = toc.getBoundingClientRect();
+        if (r.top < t.top + 10) toc.scrollTop -= (t.top + 10 - r.top);
+        else if (r.bottom > t.bottom - 10) toc.scrollTop += (r.bottom - (t.bottom - 10));
+      }
+      topLink.classList.toggle('show', window.scrollY > 600);
+    }
+    window.addEventListener('scroll', () => {
+      if (!ticking) { ticking = true; requestAnimationFrame(updateToc); }
+    }, { passive: true });
+    window.addEventListener('resize', updateToc);
+
+    // A diagram that fails to draw shows its source with a note; the rest of the page is unaffected.
+    function showDiagramFailure(el, source) {
+      const note = document.createElement('p');
+      note.className = 'diagram-note';
+      note.textContent = 'This diagram could not be drawn. Its source is shown instead.';
+      const pre = document.createElement('pre');
+      pre.className = 'diagram-failed';
+      const code = document.createElement('code');
+      code.textContent = source;
+      pre.appendChild(code);
+      el.replaceWith(note, pre);
+      document.querySelectorAll('[id^="dmermaid"]').forEach(n => n.remove());
+    }
+
+    async function renderDiagrams(root) {
+      const codes = Array.from(root.querySelectorAll('pre > code.language-mermaid'));
+      for (const code of codes) {
+        const pre = code.parentElement;
+        const source = code.textContent;
+        try {
+          await mermaid.parse(source);
+        } catch (e) {
+          showDiagramFailure(pre, source);
+          continue;
+        }
+        const holder = document.createElement('pre');
+        holder.className = 'mermaid';
+        holder.textContent = source;
+        pre.replaceWith(holder);
+        try {
+          await mermaid.run({ nodes: [holder] });
+        } catch (e) {
+          showDiagramFailure(holder, source);
+        }
+      }
+    }
+
+    function scrollToHash() {
+      if (!location.hash) return;
+      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (target) target.scrollIntoView();
+    }
+
+    async function main() {
       const content = document.getElementById('content');
+      let markdown;
+      try {
+        markdown = await loadMarkdown();
+      } catch (err) {
+        content.textContent = 'Failed to load AI.md: ' + err;
+        return;
+      }
       content.innerHTML = marked.parse(markdown);
       addHeadingIds(content);
-
-      // Turn ```mermaid code blocks into diagrams.
-      content.querySelectorAll('pre > code.language-mermaid').forEach(code => {
-        const pre = document.createElement('pre');
-        pre.className = 'mermaid';
-        pre.textContent = code.textContent;
-        code.parentElement.replaceWith(pre);
-      });
-      await mermaid.run({ querySelector: '.mermaid' });
-
-      if (location.hash) {
-        const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-        if (target) target.scrollIntoView();
-      }
-    } catch (err) {
-      document.getElementById('content').textContent = 'Failed to load AI.md: ' + err;
+      buildToc(content);
+      updateToc();
+      scrollToHash();
+      await renderDiagrams(content);
+      scrollToHash();
+      updateToc();
     }
+
+    main();
   </script>
 </body>
 </html>
