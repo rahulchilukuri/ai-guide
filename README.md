@@ -4,6 +4,7 @@ A single running guide to how AI works: LLMs, neural networks, training, memory,
 
 - **Read it rendered:** https://rahulchilukuri.github.io/ai-guide/
 - **Source:** [ai.md](ai.md) (GitHub renders the Mermaid diagrams too)
+- **Hardware and infrastructure companion:** [ai-hardware.md](ai-hardware.md), rendered at https://rahulchilukuri.github.io/ai-guide/?doc=ai-hardware
 - **Study plan:** [AI-study-plan.md](AI-study-plan.md)
 - **Notes for editors** (where new content goes, changelog): [AI-notes.md](AI-notes.md)
 

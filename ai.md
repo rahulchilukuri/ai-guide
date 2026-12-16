@@ -37,6 +37,7 @@ Last updated: 2026-12-15
 - **Part A (sections 1 to 4)** explains the ideas, in order. Each section opens with an "In short" line, so you can skim first.
 - Blocks marked **Going deeper** are optional on a first read.
 - **Part B (sections 5 to 8)** covers using models: memory, agents, and running them for real. Sections 7 and 8 are more technical.
+- **Companion file:** [ai-hardware.md](ai-hardware.md) covers the hardware and infrastructure underneath AI (GPUs, how chips are made, data centers, power, the industries involved), running models on your own computer, and how AI is used across industries.
 - **Part C** is reference: safety, a glossary, and skills and learning paths. The glossary (section 10) is useful at any point.
 - Numbers in examples are illustrative, not real model output. Where something describes one product's way of doing things (for example Claude's skills), it says so.
 - Reading it twice works well: once for the overall shape, once for the details.
@@ -144,7 +145,7 @@ flowchart TB
 ```
 
 - Other kinds of models exist: image generators, speech models, and **embedding models** (which turn text into numbers for searching by meaning).
-- Many modern LLMs are also **multimodal**: they accept images or audio as well as text.
+- Many modern LLMs are also **multimodal**: they accept images or audio as well as text (how that works: section 3, "Beyond text: multimodal models").
 
 #### Ways a model can learn
 
@@ -265,11 +266,12 @@ Transformers come in three layouts:
 - The unit of text the model sees. A **tokenizer** (a fixed program, separate from the neural network) splits text into pieces from a **vocabulary** of roughly 50k to 250k entries; each piece maps to an integer ID.
 - Common words are usually one token; rare words get split into several.
 - Rough rule for English: 1 token is about 3/4 of a word, or about 4 characters.
+- **Other languages often need more tokens.** Tokenizers are built mostly from English-heavy text, so the same sentence in many other languages, especially those with non-Latin scripts (for example Hindi, Telugu, Arabic or Thai), can take noticeably more tokens, sometimes several times as many. That means higher cost, a context window that fills faster, and slower replies. Newer tokenizers with larger vocabularies narrow the gap, and it varies by model, so count tokens for your own text.
 - The model never sees letters directly, which is why it can struggle with tasks like counting letters in a word.
 - Pricing: providers usually charge separately for **input tokens** (what you send) and **output tokens** (what the model writes), at different rates. They also set **rate limits**, caps on requests or tokens per minute.
 
 ### Embedding
-- Each token ID is looked up in a table and replaced by a vector (a list of a few thousand numbers). The numbers are learned so related tokens get similar vectors. This is the form the network does math on.
+- Each token ID is looked up in a table and replaced by a vector (a list of a few thousand numbers; how long that list is, its dimension, is explained under "Dimensions" below). The numbers are learned so related tokens get similar vectors. This is the form the network does math on.
 - The word "embedding" is used in two related ways, and it helps to keep them apart:
   1. The LLM's own embedding table, which turns each token into a vector (inside the model, above).
   2. A separate **embedding model**, which turns a whole piece of text (a sentence or paragraph) into one vector so you can search by meaning. This is what **RAG** (retrieval-augmented generation: looking up relevant documents and handing them to the model) uses (section 6).
@@ -334,11 +336,143 @@ flowchart LR
 - **Cost:** every token is compared with every earlier token, so the work grows roughly with the square of the length. That is why long contexts are expensive.
 - This is the mechanism behind "recall" within a conversation (section 5).
 
+### Dimensions: how wide the vectors are
+
+**What a dimension is**
+- A vector is a list of numbers, and each position in the list is one **dimension**. A vector of 4,096 numbers is a point in a 4,096-dimensional space. Nobody can picture that, but the math works the same as with 2 or 3 dimensions.
+- Each dimension is a learned feature, not a label a person chose. It is tempting to imagine "dimension 17 means royalty", but in practice meanings are spread across many dimensions at once.
+- **Similar meaning means pointing in a similar direction.** The usual measure is **cosine similarity**: 1 means the same direction, 0 means unrelated, -1 means opposite. (The **dot product** is a close relative used inside attention.) An illustrative example with only 3 dimensions:
+
+```
+cat     [0.9, 0.1, 0.3]
+kitten  [0.8, 0.2, 0.4]     cosine similarity with cat: 0.98  (very similar)
+car     [0.1, 0.9, 0.2]     cosine similarity with cat: 0.27  (not similar)
+```
+
+**The model's main width: hidden size (`d_model`)**
+- Every token's vector has the same length all the way through the model. That length is the **hidden size**, often written `d_model`. Small models use roughly 768 to 2,048; large models 4,096 to 16,000 or more.
+- So text of N tokens is, inside the model, a grid of N rows x `d_model` columns. Each layer takes that grid in and gives a grid of the same shape back. Only at the very end is the last token's row turned into one score per vocabulary token.
+
+```mermaid
+flowchart TB
+  subgraph IN["In"]
+    direction LR
+    T["N tokens<br/>the cat sat"] --> E["Embedding lookup<br/>one row per token"] --> G1["Grid: N x d_model<br/>e.g. 3 x 8,192"]
+  end
+  subgraph STACK["Every layer, repeated"]
+    direction LR
+    L["Attention, then MLP<br/>MLP briefly widens to ~4 x d_model"] --> G2["Grid: N x d_model<br/>same shape out"]
+  end
+  subgraph OUT["Out"]
+    direction LR
+    O["Last token's row<br/>to output layer"] --> S["One score per vocabulary token<br/>e.g. 128,000 scores"]
+  end
+  IN --> STACK --> OUT
+```
+
+**Other widths you will meet**
+- **Head size:** attention splits each vector across its heads, so head size = `d_model` / number of heads. With `d_model` 8,192 and 64 heads, each head works on 128 numbers. This is the "head size" in the KV cache formula (section 7).
+- **MLP width:** the feed-forward block widens each vector to about 4 x `d_model` (around 3.5 x in some designs), does its work, then narrows it back.
+- **Vocabulary size:** the output layer turns the final vector into one score per token in the vocabulary (roughly 50k to 250k).
+
+**How width drives model size**
+- Most weights sit in square-ish matrices of `d_model` x `d_model` (attention) and `d_model` x 4 `d_model` (MLP), so a layer holds roughly 12 x `d_model`² weights. The whole model is roughly 12 x layers x `d_model`², plus the embedding table.
+- Example: 80 layers x 12 x 8,192² is about 64 billion, plus about 2 billion for the embedding and output tables: close to a 70B model.
+- Doubling the width roughly **quadruples** the weights; doubling the number of layers only doubles them. Model builders balance the two.
+
+**Dimensions of embedding models (for RAG)**
+- A separate embedding model (section 6) turns a whole chunk of text into one vector. Common sizes are 384, 768, 1,024, 1,536 and 3,072 dimensions.
+- More dimensions can capture finer shades of meaning, but cost storage and search time. Storage is simple to estimate: vectors x dimensions x 4 bytes (32-bit numbers).
+
+| Dimensions | 1 million chunks, 32-bit numbers |
+|---|---|
+| 384 | ~1.5 GB |
+| 768 | ~3 GB |
+| 1,536 | ~6 GB |
+| 3,072 | ~12 GB |
+
+  (Plus the search index on top, and you can halve or quarter these by storing 16-bit or 8-bit numbers.)
+- Bigger is not automatically better: a well-trained 768-dimension model can beat a weaker 3,072-dimension one. Test on your own documents.
+- Some embedding models are trained so you can **shorten** their vectors (keep the first 256 or 512 numbers) and keep most of the quality, trading a little accuracy for much cheaper storage. These are often called **Matryoshka** embeddings, after the nesting dolls.
+- **The rule that breaks RAG most often:** documents and questions must be embedded by the **same model at the same dimension**. Vectors from different models live in different spaces, so comparing them gives meaningless scores, and changing the embedding model means re-embedding every document.
+
 ### A few more internals worth knowing by name
 - **Residual connections and layer normalization:** each layer adds its result to its input instead of replacing it, and keeps the numbers in a stable range. Without these tricks, stacks of 100 layers would not train.
 - **Tokenizer algorithm:** most tokenizers are built with **BPE** (byte-pair encoding): start from single characters or bytes and repeatedly merge the most common pairs into new tokens.
-- **Mixture of experts (MoE):** instead of one big MLP per layer, there are many smaller "expert" MLPs and a small router that sends each token to only a few. The model has many parameters in total but uses only a fraction per token, so it is cheaper to run than its size suggests.
+- **Mixture of experts (MoE):** instead of one big MLP per layer, there are many smaller "expert" MLPs and a small router that sends each token to only a few. The model has many parameters in total but uses only a fraction per token, so it is cheaper to run than its size suggests. Explained with examples in "Mixture of experts (MoE), explained" below.
 - **KV cache:** during generation, the keys and values of earlier tokens do not change, so they are stored and reused instead of recomputed for every new token. It makes generation much faster but uses a lot of GPU memory for long contexts (details and a size calculation in section 7, "KV cache in depth").
+
+### Mixture of experts (MoE), explained
+
+**The idea in one picture.** Think of a hospital. A dense model is one doctor who sees every patient and must know everything. An MoE model is a hospital with many specialists and a triage nurse: each patient (token) is sent to the two or three specialists most likely to help, and the rest stay idle. The hospital knows a lot in total, but each visit costs only a few specialists' time.
+
+**Where the experts sit.** In each transformer layer, the single MLP block (section 3, "Inside a transformer layer") is replaced by many smaller MLPs, the **experts**, plus a tiny **router** (also called a gate). Attention is unchanged. For every token, in every layer:
+1. The router scores all experts for this token.
+2. It keeps the top few (**top-k**, often 2 to 8) and turns their scores into weights that add up to 1.
+3. Only the chosen experts run; their outputs are mixed by those weights.
+
+```mermaid
+flowchart LR
+  T["Token vector<br/>after attention"] --> R{"Router<br/>scores every expert"}
+  R -- "0.65" --> E2["Expert 2"]
+  R -- "0.35" --> E7["Expert 7"]
+  R -. "not chosen" .-> E1["Expert 1"]
+  R -. "not chosen" .-> E3["Experts 3 to 6, 8"]
+  E2 --> M["Weighted mix<br/>0.65 x E2 + 0.35 x E7"]
+  E7 --> M
+  M --> N["Next layer"]
+```
+
+An illustrative routing decision for one token in one layer (numbers made up):
+
+```
+Token: " Paris"   Layer 12   8 experts, top-2 routing
+Router scores:  E1 0.02  E2 0.52  E3 0.04  E4 0.03  E5 0.06  E6 0.03  E7 0.28  E8 0.02
+Keep top 2:     E2, E7   -> renormalize: E2 0.65, E7 0.35
+Output:         0.65 x E2(token) + 0.35 x E7(token)     (the other 6 experts do no work)
+```
+
+The next token, or the same token in the next layer, can pick completely different experts.
+
+**Total versus active parameters.** MoE models are described with two numbers: **total** parameters (everything stored) and **active** parameters (what one token actually uses). Names often encode this: "A3B" in "Qwen3.6-35B-A3B" means 35B total, about 3B active.
+
+| Model (open weights) | Total | Active per token | Share used |
+|---|---|---|---|
+| Mixtral 8x7B (Mistral, 2023): 8 experts per layer, top-2 | ~47B | ~13B | ~28% |
+| gpt-oss-20b (OpenAI) | 21B | 3.6B | ~17% |
+| gpt-oss-120b (OpenAI) | 117B | 5.1B | ~4% |
+| Llama 4 Maverick (Meta) | 400B | 17B | ~4% |
+| DeepSeek V4-Pro (DeepSeek) | 1.6T | 49B | ~3% |
+| Kimi K3.1 Pro (Moonshot AI) | 2.8T | 104B | ~4% |
+
+(Figures from the published model cards; see section 4, "Popular models", for the source and date.)
+
+**A worked comparison.** Generating one token costs roughly 2 x (active parameters) arithmetic operations.
+
+```
+Dense 117B model:   ~2 x 117B  = ~234 billion operations per token
+gpt-oss-120b:       ~2 x 5.1B  = ~10 billion operations per token   (~20x less compute)
+Memory needed:      both must hold all ~117B weights (about 65 GB at ~4 bits)
+```
+
+So MoE gives you the **knowledge capacity of a big model at the speed and cost of a small one**, but **not the memory footprint of a small one**: every expert must be loaded, because the next token might need any of them.
+
+**What the experts actually learn.** Not neat human topics like "medicine" or "law". Analyses of Mixtral found experts specializing in patterns such as syntax, code tokens, or punctuation more than in subject areas. Specialization emerges from training; nobody assigns it.
+
+**The trade-offs**
+
+| Benefit | Cost or difficulty |
+|---|---|
+| Far less compute per token than a dense model of the same size | All experts must sit in memory |
+| Faster generation, since each token reads fewer weights from memory (section 7) | Training needs tricks to keep the load balanced, so the router does not overuse a few experts |
+| Can scale to trillions of parameters affordably | Serving across many GPUs needs fast networks: tokens are shipped to whichever GPU holds their experts (**expert parallelism**) |
+| Different experts can specialize | Fine-tuning can be less stable than for dense models |
+
+**Variations you will see**
+- **Fine-grained experts:** many small experts and a larger top-k, so tokens get more flexible combinations.
+- **Shared experts:** one or a few experts every token always uses (for common knowledge), plus routed experts for the rest. DeepSeek's models popularized this.
+- **Dense versus MoE today:** most of the largest open-weight models released in 2026 are MoE, while many small models (under ~30B) are still dense. Closed labs mostly do not say which their models use.
+- **Why MoE suits home hardware:** a machine with lots of (relatively slow) unified memory can hold all the experts, and only the small active part has to be read for each token. See [ai-hardware.md, section 4](ai-hardware.md#4-running-models-on-your-own-computer).
 
 ### Context window (context length)
 - The model's entire working space for a single call, measured in tokens. Everything it can use to produce the next token must fit inside it. Think of a desk of fixed size: the model can only work with what is on the desk, and the desk is cleared after each call.
@@ -376,6 +510,37 @@ flowchart LR
   S["Raw scores<br/>one per vocab token"] --> T["Temperature<br/>low = sharper, high = flatter"] --> P["Probabilities<br/>sum to 1"] --> K["Top-k / top-p<br/>drop unlikely tokens"] --> C{"Greedy<br/>or sample?"} --> N["Next token"]
   N -- "append; repeat until end marker or length limit" --> S
 ```
+
+### Beyond text: multimodal models
+
+**In short:** a multimodal model handles more than text: images, audio and sometimes video go in, and text (and sometimes images or speech) comes out. The trick is to turn every kind of input into the same thing the model already understands: a sequence of vectors, like tokens.
+
+**How an image becomes "tokens"**
+1. The image is resized and cut into a grid of small squares (**patches**), for example 14 or 16 pixels on a side.
+2. A **vision encoder** (a transformer trained on images, the idea behind ViT and CLIP in the key papers) turns each patch into a vector.
+3. A small **adapter** maps those vectors into the same space as the LLM's token embeddings (section 3, "Embedding").
+4. The LLM reads them as **image tokens**, mixed in with the text tokens of your question, and attention lets words and image patches inform each other.
+
+```mermaid
+flowchart LR
+  IMG["Image"] --> PATCH["Cut into patches<br/>e.g. 16 x 16 pixels"] --> VE["Vision encoder<br/>one vector per patch"] --> AD["Adapter<br/>into the LLM's token space"]
+  TXT["Text: what is in this chart?"] --> TOK["Tokenizer + embedding"]
+  AD --> LLM["LLM reads image tokens<br/>and text tokens together"]
+  TOK --> LLM
+  LLM --> OUT["Text answer"]
+```
+
+**Other kinds of input and output**
+- **Audio:** split into short slices (a few tens of milliseconds each) and encoded into audio tokens, or first transcribed to text by a speech-recognition model.
+- **Video:** frames are sampled (for example one or two per second) and encoded like images, sometimes with the audio track.
+- **Images out:** produced either by a separate image generator (often a diffusion model, section 2) that the LLM prompts, or natively, with the model generating image tokens that are decoded back into pixels.
+- **Speech out:** text-to-speech, or models that generate audio tokens directly (see section 6, "Voice and real-time agents").
+- **Native versus bolted-on:** early systems joined a separate vision or speech model to a text LLM. Newer models are trained on mixed text, images and audio from the start, which usually gives better understanding of how they relate.
+
+**What this means in practice**
+- **Images cost tokens.** One image can use hundreds to a few thousand tokens depending on its resolution, so many or large images fill the context window (section 3) and the bill quickly. Resize images to what the task needs.
+- **Good at:** reading documents, screenshots, charts, handwriting and photos; describing scenes; answering questions about diagrams; computer use (section 6), which is built on reading screenshots.
+- **Still weak at:** precise counting, exact positions and measurements, very small text, and reasoning about fine spatial detail. Multimodal models can also hallucinate text or objects that are not in the image, so verify anything important.
 
 ---
 
@@ -423,7 +588,23 @@ flowchart LR
 - The result is an **instruct (chat) model**: helpful, honest, and safer, behaving like an assistant instead of just continuing text.
 
 ### Reasoning models
-- Some models are trained further (often with reinforcement learning on problems whose answers can be checked, such as math and code) to produce a long chain of intermediate thinking before the final answer. They tend to do better on hard problems but are slower and use more tokens.
+- A **reasoning model** writes out intermediate thinking (**thinking tokens**) before its final answer: breaking the problem down, trying an approach, checking it, backtracking. It is the same next-token mechanism; the model has simply been trained to use the extra tokens well.
+- **How they are trained:** mostly with reinforcement learning on problems whose answers can be checked automatically (math with known answers, code that must pass tests). Attempts that reach the right answer are rewarded, so the model learns which kinds of thinking pay off. DeepSeek-R1 (see the key papers) is a public example.
+- **Test-time compute:** the more a model thinks on a hard problem, the better it tends to do. This opened a second way to improve results: besides a bigger model (more training compute), let the model think longer at answer time (more inference compute).
+
+```mermaid
+flowchart LR
+  Q["Hard question"] --> T["Thinking tokens<br/>plan, try, check, revise"]
+  T --> C{"Confident?"}
+  C -- "no: think more" --> T
+  C -- "yes" --> A["Final answer<br/>(what the user sees)"]
+```
+
+- **The controls:** most providers let you set an **effort level** or a **thinking budget** (a maximum number of thinking tokens). Some show the full thinking, some show a summary, some hide it.
+- **Costs:** thinking tokens are generated like any output, so they are usually billed as output tokens and add delay. A hard question can use thousands of thinking tokens for a short visible answer.
+- **When to use more thinking:** math, multi-step logic, tricky code, planning, and agent steps where a wrong decision is expensive. **When to use less:** simple lookups, formatting, classification, chit-chat, where extra thinking only adds cost and delay (and can even "overthink").
+- **In agents:** reasoning models can think between tool calls, deciding what to do with each result, which makes them stronger at long multi-step tasks.
+- **A caution:** the written-out thinking is useful for debugging and monitoring, but it is not guaranteed to be a faithful record of how the model actually reached its answer.
 
 ### Scaling
 - Bigger models, more data, and more compute generally improve performance in fairly predictable ways (**scaling laws**), but cost grows too.
@@ -435,7 +616,43 @@ flowchart LR
 
 ### Open-weight versus closed models
 - **Closed (API-only):** you send requests over an **API** (a way for programs to talk to a service) to the provider's servers. Usually the most capable; no hardware to run; your data goes to the provider under their terms.
-- **Open-weight:** the weights are published, so you can download and run the model on your own hardware or cloud. More control, privacy, and customization (fine-tuning); you own the serving and scaling work (section 7).
+- **Open-weight:** the weights are published, so you can download and run the model on your own hardware or cloud. More control, privacy, and customization (fine-tuning); you own the serving and scaling work (section 7; for running models on your own computer, see [ai-hardware.md](ai-hardware.md#4-running-models-on-your-own-computer)).
+
+### Popular models (snapshot, December 2026)
+
+Model names and versions change every few months, so treat this as a dated snapshot. To check what is current: each provider's models page and release notes, public comparison sites (for example LMArena and Artificial Analysis), and Hugging Face's trending models for open weights. Remember that leaderboards are benchmarks, with the limits described under "Benchmarks" below.
+
+**Closed models (used through an app or API)**
+
+| Provider | Family and current models | Notes |
+|---|---|---|
+| Anthropic | Claude: Opus 5.5, Sonnet 5.5, Haiku 5.5 (most capable to fastest); above them the Mythos tier: Fable 5.2 (generally available) and Mythos 5.2 share one underlying model, with Fable carrying extra safeguards; Mythos Preview is limited to a small set of trusted organizations | Strong at coding, agents and long documents |
+| OpenAI | GPT-6 family: GPT-6.2 Astra (frontier) and GPT-6.2 Sol (lower cost), in the API since November 2026 | Powers ChatGPT and Codex |
+| Google | Gemini 4: Neon, Carbon and Hydrogen (November 2026); Hydrogen is the fast, efficient model | Built into Search, Android and Workspace |
+| Others | xAI's Grok, Amazon's Nova, and others | |
+
+Closed labs rarely publish parameter counts or architecture details, so you usually cannot tell whether a closed model is dense or MoE.
+
+**Open-weight models (download and run yourself)**
+
+Total and active parameter counts, from the official model cards as compiled by Second Talent on 1 December 2026 (https://www.secondtalent.com/resources/open-weight-llms/):
+
+| Lab | Model | Total / active | Architecture | Licence |
+|---|---|---|---|---|
+| DeepSeek (China) | DeepSeek V4-Pro | 1.6T / 49B | MoE | MIT |
+| Moonshot AI (China) | Kimi K3.1 Pro | 2.8T / 104B | MoE | Custom |
+| Alibaba (China) | Qwen3.8-2.4T-A95B; plus many smaller Qwen models (for example Qwen3.8-27B dense) | 2.4T / 95B | MoE | Custom; small models Apache 2.0 |
+| Z.ai (China) | GLM-5.3 | ~744B / 40B | MoE | Custom |
+| Mistral AI (France) | Mistral Large 4; Mistral Small 4 (119B / 6.5B) | 1,050B / 52B | MoE | Open-weight licence |
+| Meta (US) | Muse Spark Open; Llama 4 Maverick (400B / 17B) | 816B / 42B | MoE | Custom |
+| NVIDIA (US) | Nemotron 3 Ultra | 550B / 55B | MoE | OpenMDW |
+| OpenAI (US) | gpt-oss-120b; gpt-oss-20b (21B / 3.6B) | 117B / 5.1B | MoE | Apache 2.0 |
+| Google (US) | Gemma 4 31B (dense); Gemma 4 26B-A4B (25.2B / 3.8B, MoE) | 30.7B | Dense | Apache 2.0 |
+| Microsoft (US) | Phi-4 family (for example Phi-4 14B) | 14B | Dense | MIT |
+
+- "Open weight" is not the same as "open source": the weights are public, but the training data and code usually are not. Licences differ, so check before commercial use.
+- The strongest open models in 2026 come mostly from Chinese labs and are mostly MoE; the gap to the best closed models has narrowed to a few points on public leaderboards.
+- Rough guide for running them at home ([ai-hardware.md, section 4](ai-hardware.md#4-running-models-on-your-own-computer)): models up to ~30B run on a good laptop; gpt-oss-120b and similar need about 64 to 128 GB of memory; the trillion-parameter models need a cluster or a cloud provider.
 
 ### Benchmarks
 - Standard public test sets (knowledge quizzes, math, coding tasks such as fixing real GitHub issues) used to compare models.
@@ -514,13 +731,48 @@ flowchart LR
 
 - Humans consolidate new experiences into long-term memory automatically. An LLM does not, unless the surrounding system does it for it.
 
+
+### Designing memory for your own agents
+
+Products like ChatGPT and Claude have memory features; if you build an agent, you design its memory yourself. It is always the same mechanism: store text outside the model, and put the right pieces back into the context later.
+
+**Kinds of memory an agent can have**
+
+| Kind | What it holds | Example | Typical storage |
+|---|---|---|---|
+| Working | The current task | This conversation, tool results | The context window |
+| Episodic | What happened before | "Last week the user's deploy failed on step 3" | Logs or summaries of past sessions |
+| Semantic | Facts and preferences | "Prefers Python; account is on the Pro plan" | A database or notes file, often searched by meaning |
+| Procedural | How to do things | "To release, run the checklist in RELEASE.md" | Instruction files and skills (section 6) |
+
+```mermaid
+flowchart LR
+  subgraph WRITE["Write: after or during a session"]
+    direction TB
+    E["Events, user statements,<br/>outcomes"] --> D{"Worth keeping?<br/>durable, useful, allowed"}
+    D -- "yes" --> ST[("Memory store<br/>notes, facts, summaries")]
+  end
+  subgraph READ["Read: at the start of a step"]
+    direction TB
+    Q["Current task"] --> RET["Retrieve relevant memories<br/>by meaning, recency, importance"] --> CTX["Insert a few into<br/>the context window"]
+  end
+  ST --> RET
+```
+
+**Design decisions**
+- **What to save:** durable facts, preferences and decisions, not every message. Saving everything floods later contexts and costs tokens.
+- **Who decides:** the model itself (through a "save memory" tool), a background step that summarizes each session, or explicit user commands ("remember that...").
+- **How to retrieve:** search by meaning (embeddings, as in RAG), plus recency and importance; insert only a few relevant memories, not the whole store.
+- **Keeping it correct:** update or replace facts that change, merge duplicates, expire old ones, and let users see, edit and delete what is stored.
+- **Risks:** privacy (store only what users would expect, protect it like any personal data), stale or wrong memories that keep resurfacing, and **memory poisoning**, where injected text gets saved and steers future sessions (section 9, "Prompt injection").
+
 ---
 
 ## 6. Agents
 
 **In short:** an agent is an LLM running in a loop with tools. Claude, Gemini, and ChatGPT all follow this same basic design. The code around the model that runs the loop, the tools, and the permissions is called the **harness**.
 
-**Jump to:** [Single call, workflow, or agent?](#single-call-workflow-or-agent) · [A worked example: what the messages actually look like](#a-worked-example-what-the-messages-actually-look-like) · [Prompt and context engineering](#prompt-and-context-engineering) · [Components](#components) · [The loop in practice: reason, act, observe](#the-loop-in-practice-reason-act-observe) · [Tools versus skills: where each one lives](#tools-versus-skills-where-each-one-lives) · [Building a tool: a worked example](#building-a-tool-a-worked-example) · [Building a skill: a worked example](#building-a-skill-a-worked-example) · [MCP (Model Context Protocol)](#mcp-model-context-protocol) · [Choosing: tool, skill, MCP server, or instructions?](#choosing-tool-skill-mcp-server-or-instructions) · [Retrieval (RAG)](#retrieval-rag) · [Evals and observability](#evals-and-observability) · [Guardrails and permissions](#guardrails-and-permissions) · [Common building patterns](#common-building-patterns) · [Context management: what happens when the window fills up](#context-management-what-happens-when-the-window-fills-up)
+**Jump to:** [Single call, workflow, or agent?](#single-call-workflow-or-agent) · [A worked example: what the messages actually look like](#a-worked-example-what-the-messages-actually-look-like) · [Prompt and context engineering](#prompt-and-context-engineering) · [Structured output: getting reliable JSON](#structured-output-getting-reliable-json) · [Components](#components) · [The loop in practice: reason, act, observe](#the-loop-in-practice-reason-act-observe) · [Tools versus skills: where each one lives](#tools-versus-skills-where-each-one-lives) · [Building a tool: a worked example](#building-a-tool-a-worked-example) · [Building a skill: a worked example](#building-a-skill-a-worked-example) · [MCP (Model Context Protocol)](#mcp-model-context-protocol) · [Choosing: tool, skill, MCP server, or instructions?](#choosing-tool-skill-mcp-server-or-instructions) · [Retrieval (RAG)](#retrieval-rag) · [Evals and observability](#evals-and-observability) · [Guardrails and permissions](#guardrails-and-permissions) · [Common building patterns](#common-building-patterns) · [Voice and real-time agents](#voice-and-real-time-agents) · [Context management: what happens when the window fills up](#context-management-what-happens-when-the-window-fills-up)
 
 ```mermaid
 flowchart LR
@@ -599,9 +851,55 @@ sequenceDiagram
 - The model was called twice, and the second call included everything from the first.
 - **Message roles:** `system` (standing instructions from the builder), `user` (you), `assistant` (the model's replies and tool requests), `tool` (results from tools). Chat APIs are stateless, so the app sends the full list every time (section 3).
 
+**The same idea in code: your first API call**
+
+The smallest useful program sends one message and prints the reply. This uses Anthropic's Python SDK (`pip install anthropic`, with an API key in the `ANTHROPIC_API_KEY` environment variable); other providers' SDKs look very similar.
+
+```python
+import anthropic
+
+client = anthropic.Anthropic()                   # reads ANTHROPIC_API_KEY from the environment
+
+response = client.messages.create(
+    model="MODEL_NAME",                          # use a current model ID from the provider's docs
+    max_tokens=500,                              # upper limit on the reply's length, in tokens
+    system="You are a concise assistant.",       # the system prompt
+    messages=[{"role": "user", "content": "Explain what a token is in one sentence."}],
+)
+
+print(response.content[0].text)                  # the reply
+print(response.usage.input_tokens, response.usage.output_tokens)   # what you are billed for
+```
+
+- To continue the conversation, append the reply as an `assistant` message and your next question as a `user` message, then call again with the whole list: the API itself remembers nothing (section 5).
+- Adding tools turns this into the agent loop; "Building a tool: a worked example" below shows the full code.
+
 ### Prompt and context engineering
 - **Prompt engineering** is writing the instructions well: be specific about the goal, audience, and format; give a few examples (**few-shot**); ask for step-by-step reasoning on hard problems (**chain of thought**), or use a reasoning model; ask for **structured output** when code will read the answer: a fixed format such as **JSON** (a common text format for structured data), described by a **schema** (the list of fields and their types).
 - **Context engineering** is the bigger version for agents: deciding what goes into the context window at each step (instructions, which tools, which retrieved documents, which history, what to summarize or drop). Most agent quality problems are context problems: the model did not have, or could not find, the right information.
+
+### Structured output: getting reliable JSON
+
+When code, not a person, will read the model's answer, you need it in an exact format (usually JSON) with the fields you expect.
+
+**Three levels of reliability**
+1. **Ask in the prompt:** "Reply only with JSON with fields name, date, amount." Usually works, but sometimes the model adds a sentence, misses a field, or writes invalid JSON.
+2. **Give a schema:** pass a **JSON schema** (the field names, types, and which are required) through the API's structured-output or tool-definition option. The model has been trained to follow it closely.
+3. **Constrained decoding:** the provider or serving engine forces validity. At every step of generation (section 3, "Generating a reply"), tokens that would break the schema are given zero probability, so the output cannot be invalid JSON or miss a required field.
+
+```mermaid
+flowchart LR
+  S["Scores for every<br/>possible next token"] --> G{"Would this token keep<br/>the output valid for the schema?"}
+  G -- "no" --> X["Probability set to 0"]
+  G -- "yes" --> K["Kept"]
+  K --> P["Pick the next token<br/>from the valid ones"]
+```
+
+**Practical tips**
+- Tool calls (section 6) use the same mechanism: the tool's input schema is a structured-output request.
+- **Valid is not the same as correct.** A schema guarantees the shape, not the values: validate them in code (dates in range, IDs that exist), and retry or ask the user when they fail.
+- Keep schemas simple: flat fields, clear names and descriptions, and enums (a fixed list of allowed values) where possible.
+- If the model needs to reason, let it think first (or use a reasoning model) and put the result in the structured fields, rather than forcing all of its thinking into JSON.
 
 ### Components
 
@@ -1054,7 +1352,7 @@ Prepare once:
 3. Store the vectors, with the chunk text, in a **vector database**.
 
 For each question:
-4. Embed the question with the same model.
+4. Embed the question with the same model, at the same dimension (see section 3, "Dimensions").
 5. **Similarity search:** find the chunks whose vectors are closest to the question's vector (most similar in meaning).
 6. Put the top few chunks into the prompt with the question and an instruction to answer from them.
 7. The model answers, ideally citing which chunk it used.
@@ -1080,6 +1378,20 @@ Ways production RAG improves on the basic version:
 - **Metadata filters:** restrict the search by date, product, customer, or permissions, so a user never retrieves documents they are not allowed to see.
 - **Approximate nearest neighbor (ANN) indexes** such as **HNSW** make similarity search fast over millions of vectors by trading a little accuracy for a lot of speed.
 - **GraphRAG** and similar approaches store entities and their relationships, which helps with questions that connect many documents.
+
+**Evaluating RAG: is it the retrieval or the answer?**
+
+A RAG system can fail in two places, so measure both (and build the test set described under "Evals and observability" below):
+
+| Stage | Question | Common measures |
+|---|---|---|
+| Retrieval | Did the search bring back the chunks that contain the answer? | **Recall@k** (is a correct chunk among the top k results?), **precision@k** (how many of the top k are relevant?), **MRR** (how high the first correct chunk ranks) |
+| Generation | Did the answer use those chunks correctly? | **Faithfulness / groundedness** (every claim is supported by the retrieved text), **answer relevance** (it answers the question asked), **citation accuracy** (the cited chunk really says that) |
+
+- **Build a test set** of real questions, each labeled with the document or chunk that answers it. Then you can score retrieval automatically, without a model.
+- **Score answers** with a rubric checked by a person or another model (LLM as judge). Spot-check the judge, because it can be wrong or biased too.
+- **Read the failures:** low recall means fix chunking, embeddings, hybrid search or filters; good recall but unfaithful answers means fix the prompt, the model, or how many chunks you pass.
+- Include questions the documents cannot answer, and check that the system says so instead of inventing an answer.
 
 ### Evals and observability
 - An **eval** is a test set of tasks plus a way to score the results. It is how you tell whether a change actually helped.
@@ -1150,6 +1462,39 @@ flowchart LR
 - **Frameworks and SDKs** (for example LangGraph, the OpenAI Agents SDK, the Claude Agent SDK, CrewAI) provide the loop, tool wiring, memory, and tracing for you. They change fast; learn the hand-built loop first so you know what they hide.
 - **Agent-to-agent protocols:** MCP connects an agent to tools. Protocols such as **A2A** (Agent2Agent) aim to let separately built agents discover each other and hand off tasks.
 - **Long-running agents are distributed systems:** they need saved checkpoints so a crash does not restart from zero (**durable execution**), retries with backoff, timeouts, and **idempotent** tools, so that repeating a call (for example "send invoice") does not do it twice.
+
+### Voice and real-time agents
+
+**In short:** a voice agent listens, thinks and speaks fast enough to hold a natural conversation. The hard parts are not the model's intelligence but **latency** (people expect a reply within about a second) and **turn-taking** (knowing when the user has finished, and stopping when they interrupt).
+
+**Two ways to build one**
+
+```mermaid
+flowchart TB
+  subgraph CAS["Cascaded: three models in a chain"]
+    direction LR
+    M1["Microphone"] --> STT["Speech to text"] --> L["LLM<br/>(can call tools)"] --> TTS["Text to speech"] --> S1["Speaker"]
+  end
+  subgraph S2S["Speech-to-speech: one model"]
+    direction LR
+    M2["Microphone"] --> RT["Real-time audio model<br/>hears and speaks directly"] --> S2["Speaker"]
+  end
+  CAS ~~~ S2S
+```
+
+| | Cascaded (speech-to-text, LLM, text-to-speech) | Speech-to-speech (one real-time model) |
+|---|---|---|
+| Strengths | Mix and match the best parts; easy to log and check the text; any LLM and tools | Lowest latency; hears tone, emotion and hesitation; more natural speech |
+| Weaknesses | Each step adds delay; tone of voice is lost in the text | Fewer model choices; harder to inspect and control; usually costs more |
+
+**The pieces that make it feel natural**
+- **Streaming everywhere:** transcribe while the user speaks, start the LLM as soon as the turn ends, and start speaking the first sentence while the rest is still being generated.
+- **Voice activity and turn detection:** decide when the user has finished speaking, not just paused.
+- **Barge-in:** when the user interrupts, stop speaking immediately and drop the unspoken rest of the reply.
+- **Tools in voice:** calls must be fast, or the agent says something like "let me check that" to fill the gap.
+- **Phone systems:** connecting to telephone lines adds its own delay and audio quality limits.
+
+**Risks to plan for:** voices can be cloned, so voice agents should say they are AI where the law or good practice requires it (section 9, "Law, ethics and regulation"); and anything said aloud to the agent is untrusted input, like any other (section 9, "Prompt injection").
 
 ### Context management: what happens when the window fills up
 
@@ -1296,6 +1641,48 @@ These are decided when the model is designed (GQA, MQA, MLA, sliding windows) or
 - **Model routing / cascades:** send easy requests to a small cheap model and hard ones to a large model.
 - **Semantic caching:** reuse a stored answer when a new question means the same as an earlier one. Risky when answers depend on who is asking or on fresh data.
 
+### What it costs: a worked example
+
+**In short:** you pay per token, input and output separately, and an agent re-sends its whole growing context on every step. So the cost of a task grows faster than its number of steps, and prompt caching (above) is the biggest single saving.
+
+**Illustrative prices** (made up but realistic in shape; check your provider's current price list):
+
+| Token type | Price per million tokens |
+|---|---|
+| Input | $3.00 |
+| Cached input (a prefix the provider has already processed) | $0.30 |
+| Output (including thinking tokens) | $15.00 |
+
+**The task:** an agent takes 10 steps. Every step sends the system prompt and tool definitions (8,000 tokens), the user's request (1,000 tokens) and everything so far; each step adds a 2,500-token tool result and writes 500 tokens of output.
+
+```
+Input sent at step 1:   8,000 + 1,000                 =  9,000 tokens
+Input sent at step 2:   9,000 + 3,000 (step 1's work)  = 12,000 tokens
+...
+Input sent at step 10:  9,000 + 9 x 3,000              = 36,000 tokens
+
+Total input over 10 steps:   225,000 tokens   (it grows every step: the whole history is re-sent)
+Total output:                  5,000 tokens
+```
+
+| | Without caching | With prompt caching |
+|---|---|---|
+| Input at full price | 225,000 x $3 / 1M = $0.675 | Only the new 36,000 tokens: $0.108 |
+| Cached input | none | 189,000 x $0.30 / 1M = $0.057 |
+| Output | 5,000 x $15 / 1M = $0.075 | $0.075 |
+| **Cost per task** | **about $0.75** | **about $0.24** |
+| At 1,000 tasks a day | about $750 a day | about $240 a day |
+
+(Some providers also charge a small premium the first time a prefix is written to the cache; it is left out here.)
+
+**What the example teaches**
+- **Input usually dominates agent costs**, even though output tokens cost more each, because the history is re-sent at every step. Doubling the steps roughly quadruples the input tokens.
+- **Keep the start of the prompt stable** (system prompt, tool definitions) so caching works (section 7, "Techniques that make it faster or cheaper").
+- **Trim what goes into the context:** big tool results (whole files, long web pages) are re-sent on every later step. Summarize or clear them (section 6, "Context management").
+- **Use the right model for each step:** a small model at a fifth of the price for routing or extraction, the large model only where it matters.
+- **Watch thinking tokens:** a high reasoning effort on every step can multiply output costs (section 4, "Reasoning models").
+- **Measure real tasks:** log tokens and cost per task in your traces (section 6, "Evals and observability") rather than estimating.
+
 ### A typical production setup
 
 ```mermaid
@@ -1311,6 +1698,11 @@ flowchart LR
 - **AI gateway:** one entry point in front of all model providers, giving retries, fallback when a provider is down, rate limiting, per-team budgets, and logging.
 - **Observability for LLMs:** traces of every model call and tool call (prompt, response, tokens, latency, cost, errors), grouped per request or agent run. **OpenTelemetry** has semantic conventions for generative AI so these traces fit the tools you already use; LLM-specific tools include Langfuse, LangSmith, and Arize Phoenix.
 - **LLMOps:** version prompts like code, run evals in CI so a prompt or model change cannot ship if scores drop, watch live quality (user feedback, sampled LLM-as-judge scoring), and roll out changes gradually (A/B tests, canaries).
+
+
+### Running models on your own computer
+
+You can run open-weight models privately on a Mac, Linux or Windows machine. What fits depends on memory capacity, and how fast it runs depends on memory bandwidth, which is why machines with large **unified memory** (Apple Silicon Macs, AMD Ryzen AI Max, NVIDIA DGX Spark) are popular for this. The full guide, with hardware and software tables for each operating system and a quick start, is in the companion file [ai-hardware.md, section 4](ai-hardware.md#4-running-models-on-your-own-computer).
 
 ---
 
@@ -1366,7 +1758,7 @@ flowchart LR
 
 ## 9. Safety and risks
 
-**In short:** the model produces plausible text, can be fed bad input, and can act through tools, so each of those needs a safeguard.
+**In short:** the model produces plausible text, can be fed bad input, and can act through tools, so each of those needs a safeguard. Beyond individual apps, there are model-level questions (alignment, interpretability), supply-chain risks, and legal and social ones (copyright, privacy, regulation, jobs, energy).
 
 ### Common failure modes
 - **Hallucination:** confident but false output, because the model produces likely-sounding text rather than checking facts. Reduce it with grounding (RAG with citations), tools, and verification of important claims.
@@ -1414,6 +1806,66 @@ flowchart LR
 - *Tampering with the model itself* (data poisoning, backdoors) is a real research area. A **backdoor** is a hidden behavior planted during training that activates on a secret trigger. Defenses are mostly organizational: access control, data review, evaluations before release, and monitoring afterwards.
 - A model cannot fully audit its own training, so verification has to come from outside (independent tests, trusted sources, human oversight).
 
+### Supply-chain risks: what you download and connect
+
+Agents and models are assembled from parts made by others: model files, packages, MCP servers, skills and prompts. Any of them can be malicious or compromised.
+
+| Risk | What can happen | Defense |
+|---|---|---|
+| Unsafe model files | Some older model file formats (Python "pickle") can run code when loaded | Prefer **safetensors** or GGUF; download from the model maker's official page or well-known uploaders |
+| Backdoored or tampered models | A fine-tuned model behaves normally until a hidden trigger appears (see "What if the model is given contradicting information?" above) | Use trusted sources, check checksums, run your own evals |
+| Hallucinated package names | Coding agents sometimes invent package names; attackers publish malware under those names ("slopsquatting") | Review new dependencies, pin versions, use lockfiles and package scanners |
+| Malicious MCP servers and tools | Hidden instructions in tool descriptions or results (**tool poisoning**), or a trusted server that changes after you approve it | Install only servers you trust, pin versions, review tool descriptions, give least privilege (section 6, "MCP") |
+| Shared skills and prompt files | Instructions in a downloaded skill, rules file or repository that steer the agent | Read them before use; treat them like code |
+
+### Alignment: making models behave as intended
+
+- **Alignment** means getting a model to reliably do what its builders and users intend: be helpful, be honest, and refuse to cause serious harm, including in situations nobody tested.
+- **How it is done today:** post-training with human and AI feedback (section 4), plus written principles the model is trained to follow (for example Anthropic's constitution and OpenAI's Model Spec), plus safety training on refusals and tricky cases.
+- **Known failure modes:**
+  - **Sycophancy:** agreeing with the user or telling them what they want to hear.
+  - **Reward hacking and specification gaming:** finding a shortcut that scores well without doing the real task, for example weakening a test so code "passes".
+  - **Inconsistent behavior** in unusual situations, long agent runs, or under adversarial pressure (jailbreaks).
+  - Research has also shown models can be trained with hidden behaviors that survive safety training (see "sleeper agents" studies), which is why outside evaluation matters.
+- **Testing for dangerous capabilities:** before releasing a frontier model, labs test whether it could meaningfully help with biological or chemical weapons, cyberattacks, or acting autonomously in risky ways, under published frameworks (for example Anthropic's Responsible Scaling Policy, OpenAI's Preparedness Framework, Google DeepMind's Frontier Safety Framework). Results decide which safeguards are required, and sometimes that the most capable versions go only to vetted users first.
+
+### Interpretability: looking inside the model
+
+- Weights are billions of numbers with no labels (section 2), so nobody can simply read what a model "knows" or why it gave an answer. **Interpretability** research tries to change that.
+- **Features:** researchers find directions inside the model's vectors that correspond to human-understandable concepts (a city, a programming error, a sense of deception). Because there are far more concepts than dimensions (section 3, "Dimensions"), concepts overlap (**superposition**); tools such as **sparse autoencoders** pull them apart.
+- **Circuits:** tracing how features connect across layers to produce an answer, for example the steps a model uses to do arithmetic or to plan a rhyme.
+- **Why it matters:** checking for hidden goals or deception, understanding failures, and eventually auditing models before deployment rather than only testing their outputs.
+- **Status:** real progress, but it explains only parts of large models. Reading a reasoning model's written thinking (section 4) is a practical, if imperfect, complement.
+
+### Law, ethics and regulation
+
+*This is an overview, not legal advice. Laws differ by country and change often; the status below is as of December 2026.*
+
+**Copyright and training data**
+- Whether training on copyrighted works is legal is being settled case by case. In the US, a federal court found that training Anthropic's models on lawfully acquired books was fair use, but keeping pirated copies was not; Anthropic then settled with authors for $1.5 billion, approved in 2026. Another court rejected fair use where an AI product competed directly with the source it copied (Thomson Reuters v. Ross). The large consolidated cases against OpenAI, including The New York Times', are still undecided. In Germany, a court found that memorizing and reproducing song lyrics was not covered by text-and-data-mining exceptions.
+- The practical trend: lawfully obtained data and outputs that do not substitute for the original strengthen a fair-use defense; piracy and close copying weaken it. Licensing deals between AI companies and publishers, studios and music companies are growing.
+- **Who owns AI output:** in the US, purely AI-generated material without meaningful human creative input cannot be copyrighted; work where a person makes the creative choices can be.
+
+**Model licences:** open-weight models come with licences ranging from permissive (Apache 2.0, MIT) to custom ones with conditions (user limits, banned uses, attribution). Read the licence before commercial use (section 4, "Popular models").
+
+**Privacy and data protection:** personal data sent to a model is still personal data. Rules such as the EU's GDPR, and in US healthcare HIPAA, apply. Check where the provider processes data, how long it keeps it, and whether it can be used for training; enterprise plans and API terms usually differ from consumer apps.
+
+**Regulation**
+- **EU AI Act:** sorts AI uses by risk. Banned practices (such as social scoring) have applied since February 2025, and obligations for providers of general-purpose AI models since August 2025. Rules for "high-risk" uses (hiring, education, credit, law enforcement, critical infrastructure) were delayed by the 2026 Digital Omnibus to 2 December 2027, and to 2 August 2028 for AI built into regulated products. Most transparency duties, such as telling people they are dealing with AI, were not delayed.
+- **United States:** no single federal AI law; a mix of existing laws, agency guidance and state laws (for example in California and Colorado).
+- **China:** rules for generative AI services, including mandatory labelling of AI-generated content.
+
+**Deepfakes and labelling:** AI can produce convincing fake images, voices and video. Responses include invisible watermarks (for example Google's SynthID), signed provenance metadata (the C2PA "content credentials" standard), legal duties to disclose AI-generated content, and laws against non-consensual intimate deepfakes (for example the US TAKE IT DOWN Act of 2025).
+
+**Ethics in day-to-day building:** test for bias across the kinds of people your system affects, be open with users that they are dealing with AI, keep a human accountable for high-stakes decisions (hiring, credit, medical, legal), and keep records of what the system did and why.
+
+### Wider impact: jobs, misuse and energy
+
+- **Jobs:** AI is changing entry-level work fastest, especially in software and customer support; see the adoption and jobs data in [ai-hardware.md, section 23](ai-hardware.md#23-ai-across-industries).
+- **Misuse:** scams, fraud, disinformation and cyberattacks get cheaper with AI. Labs monitor for misuse and restrict their most dangerous capabilities (see "Alignment" above).
+- **Energy and environment:** AI data centers are adding fast-growing electricity demand, much of it met by natural gas in the near term; see [ai-hardware.md, sections 16 and 17](ai-hardware.md#16-data-center-power-and-buildout).
+- **Concentration:** the most capable models need resources only a few companies and countries have, which raises questions about competition and access (and is one reason open-weight models matter).
+
 ---
 
 ## 10. Glossary
@@ -1455,25 +1907,34 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Vector**: a list of numbers. Embeddings are vectors.
 
 ### Inside an LLM (section 3)
+- **Active / total parameters**: in a mixture-of-experts model, the weights one token actually uses / all the weights stored (for example 5.1B of 117B).
 - **Attention**: the mechanism that lets each token gather information from other tokens, weighted by relevance.
 - **BPE (byte-pair encoding)**: the usual way tokenizers are built, by merging common character pairs into tokens.
 - **Context window**: the model's working space for one call: the maximum amount of text (in tokens) it can consider at once, covering system prompt, conversation, tool results, and the reply.
+- **Dimension**: one position in a vector; a vector of 4,096 numbers has 4,096 dimensions.
 - **Embedding**: a list of numbers representing meaning, so similar things sit close together.
 - **Embedding model**: a separate model that turns a piece of text into one vector, for searching by meaning (used in RAG). Not the same as the LLM's internal embedding table.
+- **Expert / router (MoE)**: one of many small MLP blocks in a layer / the small network that picks which experts each token uses.
+- **Head size**: the part of each vector one attention head works on: hidden size divided by the number of heads (for example 128).
+- **Hidden size (d_model)**: the length of every token's vector as it passes through the model's layers (for example 8,192).
+- **Image tokens / vision encoder**: vectors made from small patches of an image by a vision encoder, so an LLM can read images alongside text.
 - **KV cache**: stored keys and values of earlier tokens, reused so each new token does not recompute them.
 - **LLM (large language model)**: a neural network trained to predict the next token in text.
 - **Lost in the middle**: models tend to use information at the start and end of a long context better than in the middle.
 - **Mixture of experts (MoE)**: many expert MLPs per layer with a router that picks a few per token; large total size, lower cost per token.
 - **MLP (feed-forward network)**: the per-token processing block in each transformer layer; research suggests it holds much of the stored knowledge.
 - **Multimodal model**: a model that handles more than text, such as images or audio.
+- **Native multimodal**: a model trained from the start on text, images and audio together, rather than a text model joined to separate encoders.
 - **Positional information**: data added to token vectors so the model knows word order.
 - **Quantization**: storing weights in fewer bits (such as 8 or 4 instead of 16) to cut memory, at some cost in quality.
 - **Query, key, value**: the three vectors each token produces in attention: what it is looking for, what it offers, and the information it carries.
 - **Residual connection / layer normalization**: tricks that keep very deep stacks of layers trainable.
 - **Sampling (top-p / top-k)**: how the next token is chosen from the probabilities. Top-k and top-p limit the choice to the most likely candidates.
+- **Shared expert**: an MoE expert that every token always uses, alongside the routed ones.
 - **Temperature**: a randomness setting. Low is more predictable, high is more varied.
 - **Token**: a chunk of text (roughly three quarters of a word) that the model reads and writes.
 - **Tokenizer**: the fixed program that splits text into tokens and maps them to integer IDs.
+- **Top-k routing**: sending each token to the k highest-scoring experts (often 2 to 8).
 - **Transformer**: the neural network architecture behind modern LLMs. It uses attention.
 - **Vocabulary**: the set of all tokens the tokenizer knows (roughly 50k to 250k).
 
@@ -1491,10 +1952,13 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Reward model**: a model trained on human preference comparisons to score how good an answer is; used in RLHF.
 - **RLHF / RLAIF**: reinforcement learning from human (or AI) feedback. Steers the model toward preferred answers.
 - **Scaling laws**: the observed pattern that bigger models trained on more data with more compute generally perform better, in fairly predictable ways.
+- **Test-time compute**: spending more computation when answering (for example longer thinking) to get better results, instead of only training a bigger model.
+- **Thinking tokens / thinking budget**: the intermediate reasoning a reasoning model writes before answering / a cap on how many it may use.
 
 ### Using models
 - **API**: a way for programs to send requests to a service, such as a model provider.
 - **Chain of thought / reasoning**: the model works through intermediate steps before answering.
+- **Constrained decoding**: blocking, at each generation step, any token that would break a required format such as a JSON schema.
 - **Context engineering**: choosing what goes into the context window at each step of an agent's work.
 - **Few-shot / zero-shot**: giving examples in the prompt, or none.
 - **Inference**: running the trained model to produce output, as opposed to training it.
@@ -1512,10 +1976,16 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **BM25**: a classic keyword-ranking method, combined with vector search in hybrid search.
 - **Chunking**: splitting documents into pieces for retrieval.
 - **Compaction**: summarizing the conversation so far and starting a fresh context window with the summary, to free up space. Lossy.
+- **Cosine similarity**: how closely two vectors point in the same direction, from 1 (same) through 0 (unrelated) to -1 (opposite); the usual measure in vector search.
+- **Episodic / semantic / procedural memory**: an agent's memory of past events / of facts and preferences / of how to do things.
+- **Faithfulness (groundedness)**: whether every claim in an answer is supported by the retrieved sources.
 - **Grounding**: tying answers to retrieved sources so they can be verified.
 - **Hybrid search**: combining keyword search and meaning-based vector search.
+- **Matryoshka embeddings**: embedding vectors trained so they can be shortened (keep the first numbers) with little loss of quality.
+- **Memory poisoning**: injected text that gets saved into an agent's memory and steers later sessions.
 - **Memory (product feature)**: saved notes about a user, stored outside the model and inserted into context in future chats. Not the same as the weights.
 - **RAG (retrieval-augmented generation)**: fetch relevant documents and put them in the prompt before the model answers.
+- **Recall@k / precision@k**: whether the right chunk is among the top k search results / how many of the top k are relevant.
 - **Reranking**: re-scoring retrieved candidates with a slower, more accurate model and keeping the best.
 - **Similarity search**: finding the stored vectors closest in meaning to a query vector.
 - **Truncation**: dropping the oldest messages when the context window is full. Deletes content, unlike compaction, which compresses it.
@@ -1525,6 +1995,7 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **A2A (Agent2Agent)**: a protocol for agents built by different teams to discover each other and hand off tasks.
 - **Agent**: an LLM that plans, calls tools, observes results, and iterates toward a goal.
 - **Agent loop**: the repeating cycle of calling the model, running the tool it requests, and appending the result.
+- **Barge-in**: a user interrupting a voice agent mid-reply; the agent should stop speaking at once.
 - **Computer use**: an agent operating a screen (screenshots, clicks, typing) instead of calling APIs.
 - **Durable execution**: saving an agent's progress so it can resume after a crash instead of restarting.
 - **Frontmatter**: the block of settings at the top of a file, between two `---` lines, written in a simple format called YAML. In a skill it holds the `name` and `description`.
@@ -1532,8 +2003,8 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Idempotent**: safe to repeat; doing it twice has the same effect as once.
 - **Input schema**: the description (in JSON Schema) of the arguments a tool accepts: names, types, and which are required. Part of the tool definition.
 - **JSON-RPC**: a small standard for sending "call this method with these arguments" as JSON and getting a result back. The message format MCP uses.
-- **MCP (Model Context Protocol)**: an open standard for connecting models to tools and data sources through servers.
 - **MCP host, client, and server**: the host is the application that owns the model and conversation; a client is a connector inside the host that talks to exactly one server; a server is a program that exposes tools, resources, and prompts.
+- **MCP (Model Context Protocol)**: an open standard for connecting models to tools and data sources through servers.
 - **MCP prompt**: a reusable prompt template that an MCP server offers for the user to pick.
 - **MCP resource**: read-only data (a file, a record, a page) that an MCP server exposes under a URI, for the application or user to attach to the context.
 - **MCP transport**: the channel MCP messages travel over: stdio for a local subprocess, or Streamable HTTP for a server at a web address.
@@ -1544,6 +2015,7 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **ReAct**: a pattern where the model reasons, acts (calls a tool), observes the result, and repeats.
 - **Sandbox**: an isolated environment where an agent's actions cannot affect anything outside it.
 - **Skill**: a folder of instructions (usually a `SKILL.md`), optionally with scripts and files, that the agent loads when a task needs it. Gives know-how, not new abilities.
+- **Speech-to-speech model**: a real-time model that hears audio and speaks back directly, without a separate text step.
 - **stdio**: standard input and output, the basic text channel every program has. MCP uses it to talk to a local server that the host starts as a subprocess.
 - **Streamable HTTP**: the MCP transport for remote servers, using ordinary web requests. It replaced the older HTTP+SSE transport.
 - **Tool definition**: the text description of a tool (name, description, input schema) placed in the model's context. The only part of a tool the model sees.
@@ -1555,9 +2027,13 @@ Terms are grouped to match the sections above, alphabetical within each group.
 ### Production (section 7)
 - **AI gateway**: a single entry point in front of model providers for auth, rate limits, retries, fallback, and cost tracking.
 - **Continuous batching**: serving many requests together on one GPU, adding and removing them at every step.
+- **Expert parallelism**: spreading an MoE model's experts across GPUs and sending each token to wherever its experts live.
+- **GGUF**: a single-file model format used by llama.cpp, Ollama and LM Studio, usually holding a quantized model.
 - **Grouped-query / multi-query attention (GQA / MQA)**: several or all query heads share one set of keys and values, shrinking the KV cache.
 - **KV-cache quantization**: storing the KV cache in fewer bits (8 or 4) so more tokens fit in GPU memory.
 - **LLMOps**: practices for running LLM features: prompt versioning, evals in CI, monitoring, gradual rollout.
+- **Memory bandwidth**: how many bytes per second a chip can read from memory; it sets the ceiling on generation speed.
+- **Ollama / LM Studio / llama.cpp / MLX**: popular tools for running open-weight models on your own computer.
 - **Paged KV cache (PagedAttention)**: storing the KV cache in small fixed-size blocks, like operating-system memory pages, so less memory is wasted.
 - **Preemption (serving)**: pausing a running request to free GPU memory, by swapping its KV cache to CPU memory or dropping and recomputing it later.
 - **Prefill / decode**: reading the whole prompt in parallel / generating output one token at a time.
@@ -1565,6 +2041,8 @@ Terms are grouped to match the sections above, alphabetical within each group.
 - **Speculative decoding**: a small draft model proposes tokens that the large model verifies in one step.
 - **Throughput**: total tokens per second a server handles across all users.
 - **TTFT (time to first token)**: the delay before a reply starts appearing.
+- **Unified memory**: one memory pool shared by CPU and GPU (Apple Silicon, AMD Strix Halo, DGX Spark), so large models fit without a big graphics card.
+- **VRAM**: a graphics card's own fast memory; a model must fit in it to run fast on that card.
 
 ### Agentic software development (section 8)
 - **AGENTS.md / CLAUDE.md**: instruction files in a repository that coding agents load every session.
@@ -1579,15 +2057,25 @@ Terms are grouped to match the sections above, alphabetical within each group.
 ### Safety and quality (section 9)
 - **Backdoor**: a hidden behavior planted in a model during training that activates on a secret trigger.
 - **Benchmark**: a standard set of tests used to compare models.
+- **C2PA / content credentials**: a standard for signed metadata recording how a piece of media was made, including by AI.
+- **Dangerous capability evaluation**: testing a model before release for meaningful help with weapons, cyberattacks or risky autonomous behavior.
 - **Data poisoning**: corrupting training data to change model behavior.
 - **Evals**: tests that measure model or agent quality.
 - **Guardrails**: rules or filters that limit what the system can do or say.
 - **Hallucination**: a confident output that is false or made up.
+- **Interpretability**: research into what is happening inside a model's weights and activations, to explain and audit its behavior.
 - **Jailbreak**: a prompt designed to make a model bypass its safety training.
 - **Latency / cost per token**: the practical constraints on speed and price.
 - **Least privilege**: giving a system only the access it needs and no more.
 - **Prompt injection**: malicious instructions hidden in content the agent reads.
 - **Red teaming**: deliberately attacking a system to find weaknesses.
+- **Reward hacking / specification gaming**: a model scoring well on its objective through a shortcut instead of doing the intended task.
+- **Safetensors**: a model file format that stores only numbers and cannot run code when loaded, unlike older pickle-based files.
+- **Slopsquatting**: publishing malicious software under package names that AI coding tools tend to invent.
+- **Sparse autoencoder / superposition**: an interpretability tool that separates overlapping concepts / the way models pack more concepts than they have dimensions.
+- **Sycophancy**: a model telling users what they want to hear instead of what is accurate.
+- **Tool poisoning**: hidden instructions placed in a tool's description or results to steer an agent.
+- **Watermark (AI content)**: an invisible signal embedded in AI-generated media so it can be identified later.
 
 ---
 
@@ -1654,26 +2142,164 @@ A week-by-week 3-month plan for the agents track (about 1 hour a day), with a pr
 - [ ] Add evals so you can tell whether a change actually helped.
 - [ ] Add logging so every agent step can be traced.
 - [ ] Test your agent against a prompt injection attempt.
+- [ ] Send an image (a chart or a screenshot) to a multimodal model and check what it gets right and wrong.
+- [ ] Run the same hard question at low and high reasoning effort; compare quality, tokens and time.
+- [ ] Measure the tokens, cost and latency of one real agent task, then cut them with caching and smaller tool results.
+- [ ] Run an open-weight model on your own computer ([ai-hardware.md, section 4](ai-hardware.md#4-running-models-on-your-own-computer)).
 - [ ] (Models path) Reimplement a small transformer in PyTorch.
 
 ---
 
 ## 12. Open questions
 
-Questions worth coming back to:
+Questions the field has not settled, with pointers to where this guide covers what is known so far:
 
-- How do context windows scale, and what are the trade-offs of very long contexts?
-- How reliable is compaction, and how do you tell what a summary lost?
-- When is fine-tuning better than RAG, and vice versa? (first-pass answer in section 4)
-- How are agents evaluated reliably?
+- **Long contexts:** windows keep growing, but cost, memory (section 7, "KV cache in depth") and "lost in the middle" (section 3) still limit them. Will retrieval and compaction remain necessary, or will models simply read everything?
+- **Agent reliability:** agents now handle multi-hour tasks, but small error rates compound over many steps. How do you make long runs dependable, and know when to stop and ask a human? (section 6)
+- **Evaluating agents:** offline evals (section 6) only approximate real use. How do you evaluate agents that act in the real world, where mistakes have side effects?
+- **Compaction:** how much does a summary lose, and how do you detect what was dropped? (section 6, "Context management")
+- **Fine-tuning versus RAG versus long prompts:** a first-pass answer is in section 4; the trade-offs keep shifting as context windows and prices change.
+- **Reasoning:** does the written thinking of reasoning models faithfully show how they reach answers? (sections 4 and 9)
+- **Alignment and interpretability:** can we verify what a model will do before deploying it, rather than only testing it? (section 9)
+- **Open versus closed:** will open-weight models keep closing the gap, and how should the most capable open models be released safely?
+- **Copyright:** how will courts and lawmakers settle the use of copyrighted work for training? (section 9)
+- **Energy and compute:** can power and chip supply keep up with demand? ([ai-hardware.md](ai-hardware.md))
 
 ---
 
 ## 13. Resources
 
-Add links, papers, courses, and notes here.
+Links, courses and the key research papers. Add new ones here.
 
 - Anthropic docs: https://docs.claude.com
 - Anthropic prompt engineering overview: https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview
 - Anthropic, "Building effective agents" (agent patterns, section 6): https://www.anthropic.com/engineering/building-effective-agents
 - GitHub Spec Kit (section 8): https://github.com/github/spec-kit
+- Companion file on hardware, infrastructure and industries: [ai-hardware.md](ai-hardware.md)
+
+### Key papers behind the AI revolution
+
+The research that led to today's LLMs and agents, grouped by theme and in date order within each group. arXiv links are free to read. **If you read only one, read "Attention Is All You Need" (2017)**: it introduced the transformer that every modern LLM is built on.
+
+```mermaid
+timeline
+  title Milestones on the road to LLMs and agents
+  1986 : Backpropagation
+  1997 : LSTM
+  2012 : AlexNet - deep learning takes off
+  2013 : word2vec - words as vectors
+  2014 : Attention for translation
+  2017 : Transformer - Attention Is All You Need
+       : RLHF from human preferences
+  2018 : GPT-1 and BERT - pretraining
+  2020 : GPT-3 and scaling laws
+       : RAG
+  2022 : InstructGPT - chat assistants
+       : Chain of thought and ReAct
+  2023 : Open-weight LLaMA, DPO, PagedAttention
+  2025 : Reasoning models trained with RL
+```
+
+**Foundations of neural networks (section 2)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 1986 | "Learning representations by back-propagating errors", Rumelhart, Hinton, Williams (Nature, [doi:10.1038/323533a0](https://doi.org/10.1038/323533a0)) | Made backpropagation the standard way to train multi-layer networks |
+| 1997 | "Long Short-Term Memory", Hochreiter, Schmidhuber (Neural Computation, [doi:10.1162/neco.1997.9.8.1735](https://doi.org/10.1162/neco.1997.9.8.1735)) | The LSTM: sequence model with a memory that ruled language tasks before transformers |
+| 2003 | ["A Neural Probabilistic Language Model"](https://www.jmlr.org/papers/v3/bengio03a.html), Bengio et al. | First neural next-word predictor with learned word vectors: the idea LLMs scale up |
+| 2012 | "ImageNet Classification with Deep Convolutional Neural Networks" (AlexNet), Krizhevsky, Sutskever, Hinton (NeurIPS) | Won ImageNet by a wide margin using GPUs; started the deep learning boom |
+| 2014 | ["Dropout"](https://www.jmlr.org/papers/v15/srivastava14a.html), Srivastava et al. | Simple, widely used defense against overfitting |
+| 2014 | ["Adam: A Method for Stochastic Optimization"](https://arxiv.org/abs/1412.6980), Kingma, Ba | The default optimizer for training neural networks, LLMs included |
+| 2015 | ["Deep Residual Learning for Image Recognition"](https://arxiv.org/abs/1512.03385) (ResNet), He et al. | Residual connections, which let very deep networks (and transformers) train |
+| 2016 | ["Layer Normalization"](https://arxiv.org/abs/1607.06450), Ba et al. | The normalization used inside every transformer layer |
+
+**Words as vectors and the road to attention (section 3)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2013 | ["Efficient Estimation of Word Representations in Vector Space"](https://arxiv.org/abs/1301.3781) (word2vec), Mikolov et al. | Showed learned word vectors capture meaning ("king - man + woman ≈ queen") |
+| 2014 | ["Sequence to Sequence Learning with Neural Networks"](https://arxiv.org/abs/1409.3215), Sutskever et al. | Encoder-decoder networks that read one sequence and write another |
+| 2014 | ["Neural Machine Translation by Jointly Learning to Align and Translate"](https://arxiv.org/abs/1409.0473), Bahdanau et al. | **The origin of attention**: let the decoder look back at the most relevant input words |
+| 2015 | ["Neural Machine Translation of Rare Words with Subword Units"](https://arxiv.org/abs/1508.07909), Sennrich et al. | Brought BPE to language models: the basis of today's tokenizers |
+
+**The transformer and its refinements (section 3)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2017 | ["Attention Is All You Need"](https://arxiv.org/abs/1706.03762), Vaswani et al. | **The transformer**: attention only, no recurrence, so training runs in parallel. Introduced queries, keys, values and multi-head attention |
+| 2019 | ["Fast Transformer Decoding: One Write-Head is All You Need"](https://arxiv.org/abs/1911.02150), Shazeer | Multi-query attention: one shared key/value head, a much smaller KV cache (section 7) |
+| 2020 | ["GLU Variants Improve Transformer"](https://arxiv.org/abs/2002.05202), Shazeer | The gated MLP (SwiGLU) used in most current LLMs |
+| 2021 | ["RoFormer: Enhanced Transformer with Rotary Position Embedding"](https://arxiv.org/abs/2104.09864), Su et al. | RoPE: the most common way current LLMs encode word order |
+| 2022 | ["FlashAttention"](https://arxiv.org/abs/2205.14135), Dao et al. | Exact attention computed with far less memory traffic; made long contexts practical |
+| 2023 | ["GQA: Training Generalized Multi-Query Transformer Models"](https://arxiv.org/abs/2305.13245), Ainslie et al. | Grouped-query attention: the KV-cache saver in most current models (section 7) |
+
+**Pretraining and scale: from GPT-1 to open models (section 4)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2018 | ["Improving Language Understanding by Generative Pre-Training"](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf) (GPT-1), Radford et al. | Pretrain a decoder transformer on raw text, then fine-tune: the GPT recipe |
+| 2018 | ["BERT"](https://arxiv.org/abs/1810.04805), Devlin et al. | Encoder-only pretraining; transformed search and text understanding |
+| 2019 | ["Language Models are Unsupervised Multitask Learners"](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) (GPT-2), Radford et al. | A bigger GPT doing tasks it was never trained for, from the prompt alone |
+| 2019 | ["Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer"](https://arxiv.org/abs/1910.10683) (T5), Raffel et al. | Every task as text-in, text-out; the main encoder-decoder LLM |
+| 2020 | ["Scaling Laws for Neural Language Models"](https://arxiv.org/abs/2001.08361), Kaplan et al. | Loss falls predictably as models, data and compute grow: the case for scale |
+| 2020 | ["Language Models are Few-Shot Learners"](https://arxiv.org/abs/2005.14165) (GPT-3), Brown et al. | 175B parameters; showed few-shot learning from examples in the prompt |
+| 2022 | ["Training Compute-Optimal Large Language Models"](https://arxiv.org/abs/2203.15556) (Chinchilla), Hoffmann et al. | Models were undertrained: for a fixed budget, use more data and fewer parameters |
+| 2023 | ["LLaMA: Open and Efficient Foundation Language Models"](https://arxiv.org/abs/2302.13971), Touvron et al. | Strong open-weight models that kicked off the open-model ecosystem |
+
+**Mixture of experts (sections 3 and 7)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2017 | ["Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer"](https://arxiv.org/abs/1701.06538), Shazeer et al. | A router sends each token to a few experts: huge capacity, modest compute |
+| 2021 | ["Switch Transformers"](https://arxiv.org/abs/2101.03961), Fedus et al. | Simplified MoE to one expert per token and scaled it to a trillion parameters |
+| 2024 | ["Mixtral of Experts"](https://arxiv.org/abs/2401.04088), Jiang et al. | Open 8-expert, top-2 model (~47B total, ~13B active) that made MoE mainstream for open weights |
+| 2024 | ["DeepSeekMoE: Towards Ultimate Expert Specialization"](https://arxiv.org/abs/2401.06066), Dai et al. | Fine-grained and shared experts, the design behind DeepSeek's large MoE models |
+| 2024 | ["DeepSeek-V2"](https://arxiv.org/abs/2405.04434), DeepSeek-AI | Mixture of experts plus multi-head latent attention (MLA), which compresses the KV cache |
+
+**Turning models into assistants: alignment and post-training (section 4)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2017 | ["Deep Reinforcement Learning from Human Preferences"](https://arxiv.org/abs/1706.03741), Christiano et al. | Learn a reward model from people comparing outputs: the root of RLHF |
+| 2022 | ["Training language models to follow instructions with human feedback"](https://arxiv.org/abs/2203.02155) (InstructGPT), Ouyang et al. | Fine-tuning plus RLHF turned GPT-3 into a helpful assistant; the recipe behind chat models |
+| 2022 | ["Constitutional AI: Harmlessness from AI Feedback"](https://arxiv.org/abs/2212.08073), Bai et al. | Train with AI feedback guided by written principles (RLAIF) |
+| 2023 | ["Direct Preference Optimization"](https://arxiv.org/abs/2305.18290), Rafailov et al. | Learns from preference pairs directly, without a separate reward model; widely used |
+| 2025 | ["DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning"](https://arxiv.org/abs/2501.12948), DeepSeek-AI | Open account of training a reasoning model with RL on checkable problems |
+
+**Prompting, reasoning and agents (section 6)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2022 | ["Chain-of-Thought Prompting Elicits Reasoning in Large Language Models"](https://arxiv.org/abs/2201.11903), Wei et al. | Asking for step-by-step reasoning sharply improves hard problems |
+| 2022 | ["ReAct: Synergizing Reasoning and Acting in Language Models"](https://arxiv.org/abs/2210.03629), Yao et al. | The reason-act-observe loop that most agents still follow |
+| 2023 | ["Toolformer: Language Models Can Teach Themselves to Use Tools"](https://arxiv.org/abs/2302.04761), Schick et al. | Models learning when and how to call tools (APIs, calculators, search) |
+| 2023 | ["SWE-bench: Can Language Models Resolve Real-World GitHub Issues?"](https://arxiv.org/abs/2310.06770), Jimenez et al. | The benchmark that tracks coding agents fixing real repositories (section 8) |
+
+**Retrieval and embeddings (sections 3 and 6)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2016 | ["Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs"](https://arxiv.org/abs/1603.09320) (HNSW), Malkov, Yashunin | The index behind most fast vector search |
+| 2019 | ["Sentence-BERT"](https://arxiv.org/abs/1908.10084), Reimers, Gurevych | Practical sentence embeddings for search by meaning |
+| 2020 | ["Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"](https://arxiv.org/abs/2005.11401), Lewis et al. | Named and defined RAG: retrieve documents, then generate from them |
+| 2022 | ["Matryoshka Representation Learning"](https://arxiv.org/abs/2205.13147), Kusupati et al. | Embeddings you can shorten with little quality loss (section 3, Dimensions) |
+| 2023 | ["Lost in the Middle: How Language Models Use Long Contexts"](https://arxiv.org/abs/2307.03172), Liu et al. | Models miss information placed mid-context |
+
+**Making models smaller, cheaper and faster (sections 4 and 7)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2015 | ["Distilling the Knowledge in a Neural Network"](https://arxiv.org/abs/1503.02531), Hinton et al. | A small student model learns from a big teacher |
+| 2021 | ["LoRA: Low-Rank Adaptation of Large Language Models"](https://arxiv.org/abs/2106.09685), Hu et al. | Fine-tune a tiny add-on instead of all the weights |
+| 2022 | ["LLM.int8()"](https://arxiv.org/abs/2208.07339), Dettmers et al. | 8-bit inference for large models with little quality loss |
+| 2022 | ["GPTQ"](https://arxiv.org/abs/2210.17323), Frantar et al. | Accurate 4-bit quantization of trained models |
+| 2022 | ["Fast Inference from Transformers via Speculative Decoding"](https://arxiv.org/abs/2211.17192), Leviathan et al. | A draft model proposes tokens, the big model verifies them; same output, faster. A parallel paper, [Chen et al. 2023](https://arxiv.org/abs/2302.01318), introduced the same idea as speculative sampling |
+| 2023 | ["Efficient Memory Management for Large Language Model Serving with PagedAttention"](https://arxiv.org/abs/2309.06180), Kwon et al. | Paged KV cache and the vLLM serving engine (section 7) |
+
+**Beyond text (section 2)**
+
+| Year | Paper | Why it matters |
+|---|---|---|
+| 2020 | ["Denoising Diffusion Probabilistic Models"](https://arxiv.org/abs/2006.11239), Ho et al. | The diffusion approach behind modern image generators |
+| 2020 | ["An Image is Worth 16x16 Words"](https://arxiv.org/abs/2010.11929) (ViT), Dosovitskiy et al. | Transformers applied to images by cutting them into patches |
+| 2021 | ["Learning Transferable Visual Models From Natural Language Supervision"](https://arxiv.org/abs/2103.00020) (CLIP), Radford et al. | Shared embeddings for images and text; groundwork for multimodal models |

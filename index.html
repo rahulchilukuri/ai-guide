@@ -40,6 +40,9 @@
     @media (max-width: 767px) {
       .layout { padding: 20px 16px; }
     }
+    #toc .toc-docs { margin: 0 0 14px 0; padding: 0 0 10px 0; border-bottom: 1px solid #d0d7de; }
+    #toc .toc-docs .label { margin: 0 0 4px 6px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #8c959f; }
+    #toc .toc-docs a.current { background: #f3f4f6; color: #24292f; font-weight: 600; }
     #toc .toc-title { font-weight: 600; margin: 0 0 8px 6px; color: #24292f; }
     #toc ul { list-style: none; margin: 0; padding: 0; }
     #toc a { color: #57606a; text-decoration: none; display: block; padding: 2px 6px; border-radius: 4px; }
@@ -108,10 +111,30 @@
       });
     }
 
-    // Opened from disk (file://), browsers block fetch() of the local ai.md,
+    // Which document to show: index.html (ai.md) or index.html?doc=ai-hardware (ai-hardware.md).
+    const DOCS = { 'ai': 'ai.md', 'ai-hardware': 'ai-hardware.md' };
+    const requested = new URLSearchParams(location.search).get('doc');
+    const DOC_KEY = Object.prototype.hasOwnProperty.call(DOCS, requested) ? requested : 'ai';
+    const DOC = DOCS[DOC_KEY];
+
+    // Opened from disk (file://), browsers block fetch() of the local file,
     // so fall back to the copy on GitHub.
-    const SOURCES = ['ai.md', 'https://raw.githubusercontent.com/rahulchilukuri/ai-guide/master/ai.md'];
+    const SOURCES = [DOC, 'https://raw.githubusercontent.com/rahulchilukuri/ai-guide/master/' + DOC];
+
+    // Links between the two files (ai.md, ai-hardware.md#...) open in this viewer.
+    function rewriteDocLinks(root) {
+      root.querySelectorAll('a[href]').forEach(a => {
+        const m = a.getAttribute('href').match(/^(?:\.\/)?(ai|ai-hardware)\.md(#.*)?$/);
+        if (!m) return;
+        const key = m[1], hash = m[2] || '';
+        if (key === DOC_KEY) { a.setAttribute('href', hash || '#'); return; }
+        const self = location.pathname.split('/').pop() || './';  // preview.html, index.html, or the site root
+        a.setAttribute('href', (key === 'ai' ? self : '?doc=' + key) + hash);
+      });
+    }
     async function loadMarkdown() {
+      // A local preview page can carry the files inside it (see make-preview.py).
+      if (window.EMBEDDED_DOCS && window.EMBEDDED_DOCS[DOC]) return window.EMBEDDED_DOCS[DOC];
       let lastErr;
       for (const url of SOURCES) {
         try {
@@ -129,6 +152,25 @@
     const toc = document.getElementById('toc');
     const topLink = document.getElementById('top');
     let tocEntries = [];
+
+    // Links to both documents at the top of the sidebar; the one being read is marked.
+    function buildDocSwitcher() {
+      const box = document.createElement('div');
+      box.className = 'toc-docs';
+      const label = document.createElement('div');
+      label.className = 'label';
+      label.textContent = 'Documents';
+      box.appendChild(label);
+      const self = location.pathname.split('/').pop() || './';
+      [['ai', 'AI Knowledge Base', self], ['ai-hardware', 'AI Hardware and Infrastructure', '?doc=ai-hardware']].forEach(([key, text, href]) => {
+        const a = document.createElement('a');
+        a.textContent = text;
+        if (key === DOC_KEY) { a.className = 'current'; a.href = '#'; a.setAttribute('aria-current', 'page'); }
+        else a.href = href;
+        box.appendChild(a);
+      });
+      return box;
+    }
 
     function buildToc(root) {
       const title = document.createElement('div');
@@ -174,7 +216,7 @@
         }
       });
       rootUl.querySelectorAll('ul.sub').forEach(u => { if (!u.children.length) u.remove(); });
-      toc.replaceChildren(title, rootUl);
+      toc.replaceChildren(buildDocSwitcher(), title, rootUl);
     }
 
     let ticking = false;
@@ -250,11 +292,14 @@
       try {
         markdown = await loadMarkdown();
       } catch (err) {
-        content.textContent = 'Failed to load ai.md: ' + err;
+        content.textContent = 'Failed to load ' + DOC + ': ' + err;
         return;
       }
       content.innerHTML = marked.parse(markdown);
       addHeadingIds(content);
+      rewriteDocLinks(content);
+      const h1 = content.querySelector('h1');
+      if (h1) document.title = h1.textContent;
       buildToc(content);
       updateToc();
       scrollToHash();
