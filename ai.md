@@ -338,7 +338,7 @@ flowchart LR
 - **Residual connections and layer normalization:** each layer adds its result to its input instead of replacing it, and keeps the numbers in a stable range. Without these tricks, stacks of 100 layers would not train.
 - **Tokenizer algorithm:** most tokenizers are built with **BPE** (byte-pair encoding): start from single characters or bytes and repeatedly merge the most common pairs into new tokens.
 - **Mixture of experts (MoE):** instead of one big MLP per layer, there are many smaller "expert" MLPs and a small router that sends each token to only a few. The model has many parameters in total but uses only a fraction per token, so it is cheaper to run than its size suggests.
-- **KV cache:** during generation, the keys and values of earlier tokens do not change, so they are stored and reused instead of recomputed for every new token. It makes generation much faster but uses a lot of GPU memory for long contexts (section 7).
+- **KV cache:** during generation, the keys and values of earlier tokens do not change, so they are stored and reused instead of recomputed for every new token. It makes generation much faster but uses a lot of GPU memory for long contexts (details and a size calculation in section 7, "KV cache in depth").
 
 ### Context window (context length)
 - The model's entire working space for a single call, measured in tokens. Everything it can use to produce the next token must fit inside it. Think of a desk of fixed size: the model can only work with what is on the desk, and the desk is cleared after each call.
@@ -1201,6 +1201,81 @@ flowchart LR
   DC --> END(["End marker or length limit"])
 ```
 
+### KV cache in depth
+
+**What is stored, and why only K and V**
+- In every layer, each token produces a query, a key and a value (section 3). When a new token is generated, its query is compared with the keys of all earlier tokens, and their values are mixed.
+- The keys and values of earlier tokens never change (a token can only look backwards), so they are computed once and kept. That store is the **KV cache**: one key vector and one value vector per token, per layer, per KV head.
+- Queries are not cached because only the newest token's query is ever used. Old queries are never looked at again.
+
+```mermaid
+flowchart LR
+  NT["New token"] --> QKV["Compute its query,<br/>key and value<br/>in every layer"]
+  QKV -- "append key + value" --> C[("KV cache<br/>keys + values of<br/>all earlier tokens")]
+  QKV -- "query" --> ATT["Attention:<br/>compare query with all cached keys,<br/>mix cached values"]
+  C --> ATT
+  ATT --> NX["Next token"]
+  NX -. "repeat" .-> NT
+```
+
+- Without the cache, every new token would redo the work for the whole text so far, so generating N tokens would cost roughly N squared work instead of N.
+
+**How big it gets**
+
+Per token, the cache holds:
+
+```
+2 (key and value) x layers x KV heads x head size x bytes per number
+```
+
+A worked example, for an illustrative 70B-parameter model with 80 layers, 8 KV heads of size 128, stored as 16-bit numbers (2 bytes):
+
+```
+Per token:        2 x 80 x 8 x 128 x 2 bytes  =  327,680 bytes  ~ 0.33 MB
+4,000 tokens:     ~ 1.3 GB
+128,000 tokens:   ~ 43 GB   (for ONE conversation)
+```
+
+- It grows **linearly** with context length and with the number of conversations being served at once. Long contexts are expensive mostly because of this memory, not only because of compute.
+- Now put it on hardware. The weights alone take about 140 GB (70B x 2 bytes), so this model needs at least two 80 GB GPUs (160 GB):
+
+```mermaid
+pie showData
+  title Two 80 GB GPUs serving a 70B model (GB)
+  "Weights" : 140
+  "Left for KV cache" : 20
+```
+
+- 20 GB / 0.33 MB per token is about 61,000 tokens of cache in total (less in practice, after other overheads). That is roughly 15 conversations of 4,000 tokens at once, or not even one 128,000-token conversation. **The KV cache, not the math, usually decides how many users a GPU can serve at once.** This is why long-context pricing is higher and why serving teams care so much about the techniques below.
+
+**Making the cache smaller**
+
+| Technique | Idea | Effect in the example |
+|---|---|---|
+| Multi-head attention (MHA) | Every query head has its own keys and values: the original design | With 64 KV heads, ~2.6 MB per token; 128,000 tokens would need ~340 GB |
+| Grouped-query attention (GQA) | Several query heads share one set of keys and values | 8 KV heads instead of 64: the 8x saving already in the example above |
+| Multi-query attention (MQA) | All query heads share a single set of keys and values | Smallest cache, some quality cost |
+| Latent attention (MLA) | Compress keys and values into a smaller vector and expand them when needed | Much smaller cache; used by some recent models |
+| KV-cache quantization | Store the cache in 8 or 4 bits instead of 16 | 8 bits halves it: ~122,000 tokens fit instead of ~61,000 |
+| Sliding-window attention | Some layers only look at the last few thousand tokens | Those layers' cache stops growing |
+
+These are decided when the model is designed (GQA, MQA, MLA, sliding windows) or chosen by the serving team (quantization). As a user of an API you see them only as price, speed and context limits.
+
+**Managing the cache on a busy server**
+- **Paged KV cache** (often called PagedAttention, from vLLM): the cache is stored in small fixed-size blocks instead of one big reserved slab per request, the way an operating system manages memory pages. Little memory is wasted on space reserved for replies that end early, so more requests fit.
+- **Prefix sharing / prompt caching:** requests that start with identical text (same system prompt, tools, or document) point at the same cached blocks instead of each holding a copy. Providers pass the saving on as cheaper "cached input tokens". Any change early in the prompt breaks the match from that point on, so put stable content first and changing content last.
+- **When memory runs out**, the server must do one of these:
+  - **Queue** new requests until memory frees up (users see higher time to first token).
+  - **Preempt** a running request: pause it and either **swap** its cache to CPU memory or **drop** it and **recompute** it later from the text.
+  - **Offload** older or idle caches (for example, a chat waiting for the user to reply) to CPU memory or SSD, and reload them when the conversation continues.
+- **Disaggregated serving:** some large deployments run prefill and decode on separate GPU pools, because prefill is compute-bound and decode is memory-bound, and then transfer the KV cache between them.
+
+**Questions to be able to answer**
+- Why is a long reply slow even when the prompt is short? (Decode is one token per step, and each step reads the weights and the whole cache.)
+- Why can a server with free compute still refuse new requests? (No room left for their KV cache.)
+- Why does editing the system prompt make every request slower and pricier for a while? (It breaks the shared prefix cache.)
+- What does GQA trade away? (A little model quality for a much smaller cache and more concurrent users.)
+
 ### What to measure
 
 | Metric | Meaning | Users notice it as |
@@ -1480,7 +1555,11 @@ Terms are grouped to match the sections above, alphabetical within each group.
 ### Production (section 7)
 - **AI gateway**: a single entry point in front of model providers for auth, rate limits, retries, fallback, and cost tracking.
 - **Continuous batching**: serving many requests together on one GPU, adding and removing them at every step.
+- **Grouped-query / multi-query attention (GQA / MQA)**: several or all query heads share one set of keys and values, shrinking the KV cache.
+- **KV-cache quantization**: storing the KV cache in fewer bits (8 or 4) so more tokens fit in GPU memory.
 - **LLMOps**: practices for running LLM features: prompt versioning, evals in CI, monitoring, gradual rollout.
+- **Paged KV cache (PagedAttention)**: storing the KV cache in small fixed-size blocks, like operating-system memory pages, so less memory is wasted.
+- **Preemption (serving)**: pausing a running request to free GPU memory, by swapping its KV cache to CPU memory or dropping and recomputing it later.
 - **Prefill / decode**: reading the whole prompt in parallel / generating output one token at a time.
 - **Serving engine**: software that runs models efficiently on GPUs (for example vLLM).
 - **Speculative decoding**: a small draft model proposes tokens that the large model verifies in one step.
