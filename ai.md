@@ -18,6 +18,37 @@ Last updated: 2026-12-15
 4. Each time it answers, the model sees only what is in its **context window**: the current conversation plus anything the app adds. That is why it can seem to remember within a chat and forget between chats, unless the app adds a memory feature.
 5. An **agent** is an LLM in a loop that can use **tools** (search, files, running code) and act on the results. That makes it far more useful, and it needs safeguards because it can be wrong or be tricked.
 
+### What is in this guide
+
+The guide has three parts and a companion file. Read Part A in order, use Part B for building, and treat Part C as reference. Sections 7 and 8 are more technical, so skip them on a first read and come back later.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340}}}%%
+flowchart TB
+  A["PART A: FOUNDATIONS (sections 1 to 4)<br/>How AI works. Read in order.<br/>1 Big picture · 2 Neural networks<br/>3 Anatomy of an LLM<br/>4 How a model is trained"]
+  B["PART B: USING MODELS (sections 5 to 8)<br/>How to build with AI.<br/>5 Memory · 6 Agents<br/>(tools, skills, MCP, RAG)<br/>7 Running models in production<br/>8 Agentic software development"]
+  C["PART C: REFERENCE (sections 9 to 13)<br/>Look things up any time.<br/>9 Safety and risks · 10 Glossary<br/>11 Skills and learning path<br/>12 Open questions · 13 Resources"]
+  H["COMPANION FILE: ai-hardware.md<br/>Chips and GPUs, how chips are made,<br/>data centers and power, the AI industry,<br/>and running models on your own computer"]
+  A --> B --> C
+  C ~~~ H
+  classDef a fill:#e8f0fe,stroke:#4a6fa5,color:#1a1a1a
+  classDef b fill:#e6f4ea,stroke:#4a8a5b,color:#1a1a1a
+  classDef c fill:#f1f3f4,stroke:#80868b,color:#1a1a1a
+  classDef h fill:#fef7e0,stroke:#b58900,color:#1a1a1a
+  class A a
+  class B b
+  class C c
+  class H h
+```
+
+
+| If you want to... | Start with |
+|---|---|
+| Understand how AI assistants work, with no background | Part A in order, then [5](#5-memory) and the start of [6](#6-agents) |
+| Build agents | [1](#1-big-picture) to [3](#3-anatomy-of-an-llm) for the basics, then [6](#6-agents), [5](#5-memory) and the [learning path](#11-skills-and-learning-path) |
+| Run a model on your own computer | [3](#3-anatomy-of-an-llm) for tokens and memory, then [ai-hardware.md, section 4](ai-hardware.md#4-running-models-on-your-own-computer) |
+| Look up a word | The [glossary](#10-glossary) |
+
 ### Words you will meet first
 
 | Term | Plain meaning | Where |

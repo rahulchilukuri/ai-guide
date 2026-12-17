@@ -11,6 +11,31 @@ Last updated: 2026-12-15
 
 ---
 
+## What is in this file
+
+Five blocks, from the chip up to the industry around it. Parts A and B are the technical story, Part C is a map of the companies and industries, and Part D shows where AI is used. If you only want to run a model at home, go straight to [section 4](#4-running-models-on-your-own-computer).
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 520}}}%%
+flowchart TB
+  A["PART A: WHY HARDWARE MATTERS (1 to 4)<br/>Why compute is the limit. GPUs and accelerators.<br/>How chips are made. Running models on your own computer."]
+  B["PART B: RUNNING AI INFRASTRUCTURE (5 to 8)<br/>Training and serving across many machines.<br/>Storage and data. Operating a GPU fleet. What compute costs."]
+  C["PART C: HOW THE INDUSTRY FITS TOGETHER (9 to 22)<br/>Chips and memory, equipment, networking, foundries.<br/>Hyperscalers and neoclouds. Power, nuclear and the grid.<br/>Edge AI, robots, software and security, defense and space."]
+  D["PART D: AI ACROSS INDUSTRIES (23)<br/>Where AI is used, adoption and jobs data."]
+  R["REFERENCE (24 and 25)<br/>Hardware glossary. Sources."]
+  A --> B --> C --> D --> R
+  classDef a fill:#e8f0fe,stroke:#4a6fa5,color:#1a1a1a
+  classDef b fill:#e6f4ea,stroke:#4a8a5b,color:#1a1a1a
+  classDef c fill:#fef7e0,stroke:#b58900,color:#1a1a1a
+  classDef d fill:#fce8e6,stroke:#b3544c,color:#1a1a1a
+  classDef r fill:#f1f3f4,stroke:#80868b,color:#1a1a1a
+  class A a
+  class B b
+  class C c
+  class D d
+  class R r
+```
+
 ## Contents
 
 **Part A: Why hardware matters**
